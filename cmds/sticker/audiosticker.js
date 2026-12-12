@@ -103,26 +103,40 @@ function mediaInfo(node) {
 
 async function downloadBuffer(node, info, sock) {
   if (!node) return null;
-  if (info.media && info.type && (info.media.mediaKey || info.media.directPath || info.media.url)) {
+  // Nekora serializer provides download() on msg and msg.quoted.
+  // Prefer it, just like the normal sticker command.
+  if (typeof node.download === 'function') {
+    try {
+      const buffer = await node.download();
+      if (Buffer.isBuffer(buffer) && buffer.length) return buffer;
+    } catch (error) {
+      console.warn('[AUDIO STICKER] download() failed:', error?.message || error);
+    }
+  }
+  // Fallback to Baileys' downloader using the original message object.
+  const messageObject = node.fakeObj?.message ? node.fakeObj : node;
+  if (messageObject?.message) {
+    try {
+      const buffer = await downloadMediaMessage(messageObject, 'buffer', {}, {
+        logger: { info() {}, error() {}, warn() {} },
+        reuploadRequest: sock?.updateMediaMessage
+      });
+      if (Buffer.isBuffer(buffer) && buffer.length) return buffer;
+    } catch (error) {
+      console.warn('[AUDIO STICKER] downloadMediaMessage() failed:', error?.message || error);
+    }
+  }
+  // Last fallback for a raw media object.
+  if (info?.media && info?.type) {
     try {
       const stream = await downloadContentFromMessage(info.media, info.type);
       const chunks = [];
       for await (const chunk of stream) chunks.push(chunk);
       const buffer = Buffer.concat(chunks);
       if (buffer.length) return buffer;
-    } catch {}
-  }
-  if (node.fakeObj?.message || node.message) {
-    try {
-      const buffer = await downloadMediaMessage(node.fakeObj?.message ? node.fakeObj : node, 'buffer', {}, {
-        logger: { info() {}, error() {}, warn() {} },
-        reuploadRequest: sock?.updateMediaMessage
-      });
-      if (buffer?.length) return buffer;
-    } catch {}
-  }
-  if (typeof node.download === 'function') {
-    try { const buffer = await node.download(); if (buffer?.length) return buffer; } catch {}
+    } catch (error) {
+      console.warn('[AUDIO STICKER] downloadContentFromMessage() failed:', error?.message || error);
+    }
   }
   return null;
 }
