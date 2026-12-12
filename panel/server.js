@@ -154,7 +154,8 @@ app.get('/api/me', requireAuth, (req, res) => {
 });
 
 const normalizePhone = value => String(value || '').replace(/\D/g, '');
-const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() > Date.now());
+const PREMIUM_GRACE_MS = 24 * 60 * 60 * 1000;
+const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() + PREMIUM_GRACE_MS > Date.now());
 app.post('/api/sockets/start', requireAuth, async (req, res) => {
   try {
     const { instance = 'free', phone, method = 'qr', ownerPhone, name, currency, prefix } = req.body || {};
