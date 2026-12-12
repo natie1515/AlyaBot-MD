@@ -187,8 +187,11 @@ app.get('/auth/google/callback', async (req, res) => {
 });
 app.post('/auth/logout', (_req, res) => { res.setHeader('Set-Cookie', 'stellar_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'); res.json({ ok: true }); });
 app.get('/api/me', requireAuth, (req, res) => {
+  data = readDB();
   const user = data.users[req.user.email];
-  res.json({ user: { ...user, passwordHash: undefined, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots: global.conns?.length || 0, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
+  const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
+  const bots = (global.conns || []).filter(c => c.panelOwnerEmail === req.user.email && c.isInit).length;
+  res.json({ user: { ...user, passwordHash: undefined, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots, totalBots: owned.length, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
 });
 
 const normalizePhone = value => String(value || '').replace(/\D/g, '');
@@ -236,6 +239,7 @@ app.get('/api/sockets/:id/status', requireAuth, (req, res) => {
   const state = panelSessions.get(req.params.id) || {};
   const client = (global.conns || []).find(c => c.panelSocketId === req.params.id);
   if (client?.isInit) { record.status = 'online'; state.status = 'online'; record.whatsappJid = client.userId + '@s.whatsapp.net'; }
+  else if (record.status === 'online' || record.status === 'starting' || record.status === 'waiting_qr' || record.status === 'waiting_code') { record.status = 'disconnected'; state.status = 'disconnected'; state.qrDataUrl = null; state.pairingCode = null; }
   save();
   res.json({ id: record.id, status: state.status || record.status, qrDataUrl: state.qrDataUrl || null, pairingCode: state.pairingCode || null, error: state.error || null, phone: record.phone, instance: record.instance });
 });
@@ -245,6 +249,21 @@ app.get('/api/sockets', requireAuth, (req, res) => {
     return { ...s, status: client?.isInit ? 'online' : (panelSessions.get(s.id)?.status || s.status), config: undefined };
   });
   res.json({ sockets });
+});
+app.delete('/api/sockets/:id', requireAuth, (req, res) => {
+  data = readDB();
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
+  const client = (global.conns || []).find(c => c.panelSocketId === record.id);
+  if (client) {
+    try { client.end?.(new Error('Socket desvinculado desde Nekora Panel')); } catch {}
+    try { client.ws?.close?.(); } catch {}
+    global.conns = (global.conns || []).filter(c => c.panelSocketId !== record.id);
+  }
+  try { fs.rmSync(path.resolve('Sessions/Subs', record.id), { recursive: true, force: true }); } catch (error) { console.error('[socket unlink]', error.message); }
+  record.status = 'deleted'; record.deletedAt = new Date().toISOString();
+  panelSessions.delete(record.id); save();
+  res.json({ ok: true, bots: (global.conns || []).filter(c => c.panelOwnerEmail === req.user.email && c.isInit).length });
 });
 app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
   const record = data.socketRecords?.[req.params.id];
