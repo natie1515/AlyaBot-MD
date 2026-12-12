@@ -1,7 +1,7 @@
 name: Build Nekora Android APK
 on:
   push:
-    branches: [panel-google-paypal-baileys72]
+    branches: [main, panel-google-paypal-baileys72]
     paths:
       - 'android/**'
       - '.github/workflows/build-apk.yml'
