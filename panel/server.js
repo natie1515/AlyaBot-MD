@@ -10,6 +10,20 @@ import QRCode from 'qrcode';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 
+// Load root .env without requiring an extra package. Hosting variables take precedence.
+const envFile = path.resolve('.env');
+try {
+  if (fs.existsSync(envFile)) {
+    for (const line of fs.readFileSync(envFile, 'utf8').split(/\\r?\\n/)) {
+      const entry = line.match(/^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.*?)\\s*$/);
+      if (!entry || entry[1] in process.env) continue;
+      let value = entry[2];
+      if ((value.startsWith('\"') && value.endsWith('\"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      process.env[entry[1]] = value;
+    }
+  }
+} catch (error) { console.error('[ENV] No se pudo leer .env:', error.message); }
+
 const app = express();
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 25747);
 const HOST = '0.0.0.0';
