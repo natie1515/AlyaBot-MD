@@ -191,7 +191,9 @@ app.get('/api/me', requireAuth, (req, res) => {
   const user = data.users[req.user.email];
   const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
   const bots = (global.conns || []).filter(c => c.panelOwnerEmail === req.user.email && c.isInit).length;
-  res.json({ user: { ...user, passwordHash: undefined, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots, totalBots: owned.length, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
+  const premiumBots = owned.filter(s => s.instance === 'premium').length;
+  const premiumSlots = Math.max(0, Number(user?.premiumBotSlots || 0));
+  res.json({ user: { ...user, passwordHash: undefined, premiumBotSlots: premiumSlots, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots, totalBots: owned.length, premiumBots, premiumSlots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
 });
 
 const normalizePhone = value => String(value || '').replace(/\D/g, '');
@@ -211,7 +213,10 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     if (ownerJid && (ownerJid.length < 8 || ownerJid.length > 15)) return res.status(400).json({ error: 'Número de Owner inválido.' });
     const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
     const freeCount = owned.filter(s => s.instance === 'free').length;
+    const premiumCount = owned.filter(s => s.instance === 'premium').length;
+    const premiumSlots = Math.max(0, Number(user?.premiumBotSlots || 0));
     if (instance === 'free' && freeCount >= 3) return res.status(403).json({ error: 'Has alcanzado el límite de 3 sockets gratuitos.' });
+    if (instance === 'premium' && premiumCount >= premiumSlots) return res.status(403).json({ error: 'No tienes cupos Premium disponibles. Canjea otro token Premium para añadir un bot.' });
     if (owned.some(s => s.phone === phoneNumber)) return res.status(409).json({ error: 'Ese número ya está registrado en tu cuenta.' });
     const socketId = crypto.randomUUID();
     const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid ? ownerJid + '@s.whatsapp.net' : null, instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
@@ -248,7 +253,10 @@ app.get('/api/sockets', requireAuth, (req, res) => {
     const client = (global.conns || []).find(c => c.panelSocketId === s.id);
     return { ...s, status: client?.isInit ? 'online' : (panelSessions.get(s.id)?.status || (s.status === 'online' ? 'disconnected' : s.status)), config: s.instance === 'premium' ? (s.config || {}) : undefined };
   });
-  res.json({ sockets });
+  const premiumBots = sockets.filter(s => s.instance === 'premium').length;
+  const premiumSlots = Math.max(0, Number(data.users[req.user.email]?.premiumBotSlots || 0));
+  const connectedBots = sockets.filter(s => s.status === 'online').length;
+  res.json({ sockets, stats: { connectedBots, premiumBots, premiumSlots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), freeBots: sockets.filter(s => s.instance === 'free').length } });
 });
 app.delete('/api/sockets/:id', requireAuth, (req, res) => {
   data = readDB();
@@ -268,7 +276,7 @@ app.delete('/api/sockets/:id', requireAuth, (req, res) => {
 app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
   const record = data.socketRecords?.[req.params.id];
   if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
-  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) return res.status(403).json({ error: 'La personalización requiere Socket Premium activo.' });
+  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) return res.status(403).json({ error: 'La personalización requiere un bot Premium y una suscripción activa.' });
   const { name, currency, prefix, banner, ownerPhone } = req.body || {};
   if (ownerPhone !== undefined) { const owner = normalizePhone(ownerPhone); if (owner.length < 8 || owner.length > 15) return res.status(400).json({ error: 'Número de Owner inválido.' }); record.ownerJid = owner + '@s.whatsapp.net'; }
   const config = record.config || {};
@@ -288,7 +296,7 @@ app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
 app.post('/api/sockets/:id/banner', requireAuth, upload.single('image'), (req, res) => {
   const record = data.socketRecords?.[req.params.id];
   if (!record || record.email !== req.user.email) { if (req.file) fs.unlinkSync(req.file.path); return res.status(404).json({ error: 'Socket no encontrado.' }); }
-  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) { if (req.file) fs.unlinkSync(req.file.path); return res.status(403).json({ error: 'Solo Premium puede personalizar la imagen.' }); }
+  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) { if (req.file) fs.unlinkSync(req.file.path); return res.status(403).json({ error: 'La personalización de banner requiere un bot Premium y una suscripción activa.' }); }
   if (!req.file) return res.status(400).json({ error: 'Sube una imagen PNG, JPG, WEBP o GIF de máximo 5 MB.' });
   const localUrl = '/uploads/' + req.file.filename;
   record.config ||= {}; record.config.banner = localUrl; save();
@@ -300,7 +308,7 @@ app.get('/api/sockets-legacy', requireAuth, (req, res) => {
   const sockets = (global.conns || []).map(c => ({ id: c.userId || c.user?.id || 'unknown', status: c.isInit ? 'online' : 'connecting', premium: Boolean(data.users[req.user.email]?.plan === 'premium') }));
   res.json({ sockets });
 });
-app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => { data = readDB(); return res.json({ users: Object.values(data.users).map(u => ({ email: u.email, name: u.name, plan: u.plan, tokens: u.tokens || 0, lastLogin: u.lastLogin })), tokens: Object.values(data.tokens).map(t => ({ code: t.code, status: t.usedBy ? 'used' : 'available', usedBy: t.usedBy || null, durationDays: t.durationDays || 30, createdAt: t.createdAt })), payments: data.payments, paypal: { mode: data.settings.paypalMode, clientId: data.settings.paypalClientId, clientSecretConfigured: Boolean(data.settings.paypalClientSecret), currency: data.settings.currency, prices: data.settings.prices } }); });
+app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => { data = readDB(); return res.json({ users: Object.values(data.users).map(u => { const premiumBots = Object.values(data.socketRecords || {}).filter(s => s.email === u.email && s.instance === 'premium' && s.status !== 'deleted').length; const premiumSlots = Math.max(0, Number(u.premiumBotSlots || 0)); return { email: u.email, name: u.name, plan: u.plan, tokens: u.tokens || 0, premiumSlots, premiumBots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), lastLogin: u.lastLogin }; }), tokens: Object.values(data.tokens).map(t => ({ code: t.code, status: t.usedBy ? 'used' : 'available', usedBy: t.usedBy || null, durationDays: t.durationDays || 30, createdAt: t.createdAt })), payments: data.payments, paypal: { mode: data.settings.paypalMode, clientId: data.settings.paypalClientId, clientSecretConfigured: Boolean(data.settings.paypalClientSecret), currency: data.settings.currency, prices: data.settings.prices } }); });
 app.put('/api/admin/paypal', requireAuth, requireAdmin, (req, res) => {
   const { mode, clientId, clientSecret, currency, prices } = req.body || {};
   if (!['sandbox', 'live'].includes(mode)) return res.status(400).json({ error: 'Modo PayPal inválido.' });
@@ -331,8 +339,11 @@ app.post('/api/tokens/redeem', requireAuth, (req, res) => {
   token.usedBy = req.user.email; token.usedAt = new Date().toISOString();
   const user = data.users[req.user.email];
   const previous = Date.parse(user.premiumUntil || '') || 0;
-  user.plan = 'premium'; user.premiumUntil = new Date(Math.max(Date.now(), previous) + Number(token.durationDays || 30) * 86400000).toISOString();
-  save(); res.json({ ok: true, plan: user.plan, premiumUntil: user.premiumUntil });
+  user.plan = 'premium';
+  user.premiumUntil = new Date(Math.max(Date.now(), previous) + Number(token.durationDays || 30) * 86400000).toISOString();
+  user.premiumBotSlots = Math.max(0, Number(user.premiumBotSlots || 0)) + Math.max(1, Number(token.botSlots || 1));
+  const premiumBots = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.instance === 'premium' && s.status !== 'deleted').length;
+  save(); res.json({ ok: true, plan: user.plan, premiumUntil: user.premiumUntil, premiumBotSlots: user.premiumBotSlots, premiumBots, availablePremiumSlots: Math.max(0, user.premiumBotSlots - premiumBots) });
 });
 
 async function paypalAccessToken() {
