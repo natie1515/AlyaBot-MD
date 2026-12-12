@@ -68,8 +68,10 @@ const requireAdmin = (req, res, next) => { if (req.user?.email?.toLowerCase() !=
 app.set('trust proxy', 1);\napp.use(express.json({ limit: '32kb' }));
 app.use(express.static(path.resolve('panel/public')));
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'Nekora Panel', port: PORT }));
-app.get('/auth/google', (_req, res) => {
-  if (!oauth || !SESSION_SECRET || !BASE_URL) return res.status(503).send('Configura GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET y PANEL_BASE_URL.');
+app.get('/auth/google', (req, res) => {
+  const baseUrl = publicBaseUrl(req);
+  const oauth = createOAuth(baseUrl);
+  if (!oauth || !SESSION_SECRET || !baseUrl.startsWith('https://')) return res.status(503).send('Configura Google OAuth, SESSION_SECRET y un dominio HTTPS público en Administración o en el hosting.');
   const state = crypto.randomBytes(24).toString('hex');
   const signedState = state + '.' + sign(state);
   res.setHeader('Set-Cookie', 'stellar_oauth=' + signedState + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
@@ -77,6 +79,7 @@ app.get('/auth/google', (_req, res) => {
 });
 app.get('/auth/google/callback', async (req, res) => {
   try {
+    const oauth = createOAuth(publicBaseUrl(req));
     const saved = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('stellar_oauth='))?.slice(14) || '';
     const [state, signature] = saved.split('.');
     if (!state || state !== req.query.state || signature !== sign(state)) return res.status(400).send('Estado OAuth inválido.');
@@ -184,7 +187,7 @@ app.post('/api/sockets/:id/banner', requireAuth, upload.single('image'), (req, r
   if (!req.file) return res.status(400).json({ error: 'Sube una imagen PNG, JPG, WEBP o GIF de máximo 5 MB.' });
   const localUrl = '/uploads/' + req.file.filename;
   record.config ||= {}; record.config.banner = localUrl; save();
-  res.json({ ok: true, url: localUrl, absoluteUrl: BASE_URL ? BASE_URL + localUrl : localUrl });
+  res.json({ ok: true, url: localUrl, absoluteUrl: publicBaseUrl(req) + localUrl });
 });
 
 /* legacy socket listing replaced by account-scoped panel records */
@@ -241,7 +244,8 @@ app.post('/api/paypal/create-order', requireAuth, async (req, res) => {
     const plans = { month: 30, twoMonths: 60, year: 365 };
     const amount = data.settings.prices?.[plan];
     if (!plans[plan] || !amount || Number(amount) <= 0) return res.status(400).json({ error: 'Plan inválido.' });
-    const BASE_URL = publicBaseUrl(req);\n    if (!BASE_URL.startsWith('https://')) return res.status(503).json({ error: 'Configura un dominio público HTTPS en Administración o en el hosting.' });
+    const BASE_URL = publicBaseUrl(req);
+    if (!BASE_URL.startsWith('https://')) return res.status(503).json({ error: 'Configura un dominio público HTTPS en Administración o en el hosting.' });
     const { token, origin } = await paypalAccessToken();
     const response = await fetch(origin + '/v2/checkout/orders', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ intent: 'CAPTURE', purchase_units: [{ reference_id: plan, custom_id: req.user.email, description: 'Nekora Premium - ' + plan, amount: { currency_code: data.settings.currency || 'USD', value: Number(amount).toFixed(2) } }], application_context: { brand_name: 'Nekora', user_action: 'PAY_NOW', return_url: BASE_URL + '/home?paypal_plan=' + encodeURIComponent(plan), cancel_url: BASE_URL + '/home?paypal_cancel=1' } }) });
     const order = await response.json();
