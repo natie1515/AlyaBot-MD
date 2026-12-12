@@ -35,6 +35,13 @@ export async function startSubBot(
   panelOptions = null,
 ) {
   const id = panelOptions?.socketId || phone || (msg?.sender || '').split('@')[0];
+  if (!panelOptions) {
+    try {
+      const panelDB = JSON.parse(fs.readFileSync(path.resolve('data/panel-data.json'), 'utf8'));
+      const saved = panelDB.socketRecords?.[id];
+      if (saved) panelOptions = { socketId: saved.id, ownerEmail: saved.email, ownerJid: saved.ownerJid, tier: saved.instance, config: saved.config || {} };
+    } catch {}
+  }
   const sessionFolder = `./Sessions/Subs/${id}`;
   const senderId = msg?.sender;
 
