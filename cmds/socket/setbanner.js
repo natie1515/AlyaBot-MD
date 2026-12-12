@@ -1,17 +1,19 @@
 import db from "#db"
+import fs from 'fs'
+import path from 'path'
+import crypto from 'crypto'
 
-async function uploadDix(fileBuffer, mime) {
-  const formData = new FormData()
-  formData.append('file', new Blob([fileBuffer], { type: mime }), 'upload.' + mime.split('/')[1])
+// Guarda el archivo en el propio host (data/uploads) y lo sirve el panel en /uploads.
+const UPLOAD_DIR = path.resolve('data', 'uploads')
+const extByMime = { 'image/png': 'png', 'image/jpg': 'jpg', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'video/mp4': 'mp4' }
 
-  const res = await fetch('https://cdn.dix.lat/upload', {
-    method: 'POST',
-    body: formData
-  })
-
-  const data = await res.json()
-  if (!data?.data?.url) throw new Error('No se pudo obtener URL de subida')
-  return data.data.url
+async function saveLocal(fileBuffer, mime) {
+  const ext = extByMime[mime.split(';')[0].trim().toLowerCase()] || 'bin'
+  await fs.promises.mkdir(UPLOAD_DIR, { recursive: true })
+  const name = `banner-${crypto.randomUUID()}.${ext}`
+  await fs.promises.writeFile(path.join(UPLOAD_DIR, name), fileBuffer)
+  const base = String(global.publicUrl || process.env.PANEL_BASE_URL || 'https://senkosan.skyultraplus.online').replace(/\/+$/, '')
+  return `${base}/uploads/${name}`
 }
 
 export default {
@@ -42,7 +44,7 @@ export default {
     const media = await q.download()
     if (!media) return msg.reply('❀ No se pudo descargar el archivo.')
 
-    const link = await uploadDix(media, mime)
+    const link = await saveLocal(media, mime)
     config.banner = link
 
     await db.updateSettings(idBot, 'banner', config.banner)

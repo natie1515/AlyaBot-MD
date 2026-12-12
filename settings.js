@@ -11,6 +11,10 @@ global.api = {
   key: 'NekoWare@Stellar' 
 }
 
+// Dominio público del host (el panel escucha en el puerto 25747 y sirve /uploads).
+global.publicUrl = process.env.PANEL_BASE_URL || 'https://senkosan.skyultraplus.online'
+global.panelPort = Number(process.env.PORT || process.env.SERVER_PORT || 25747)
+
 global.APIs = {
   // MelodyApi desactivada (caída, error 502). Con url vacía los descargadores la omiten.
   MelodyApi: { url: '', key: null },
