@@ -288,9 +288,6 @@ export async function startBot() {
 (async () => {
   await initDB();
   await cmdsLoader();
-  console.log(global.APIs?.MelodyApi?.key
-    ? chalk.green('[ ✿ ] MelodyApi: key configurada, los descargadores usan la API principal.')
-    : chalk.yellow('[ ✿ ] MelodyApi: sin MELODIA_API_KEY, los descargadores usarán las APIs de respaldo (delirius/siputzx/tikwm).'));
   loadBots();
   await startBot();
 })();

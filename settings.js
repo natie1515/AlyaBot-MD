@@ -12,10 +12,8 @@ global.api = {
 }
 
 global.APIs = {
-  MelodyApi: {
-    url: process.env.MELODIA_API_URL || 'https://api.melodiaauris.qzz.io',
-    key: process.env.MELODIA_API_KEY || '1cxzmh582IjSRMteBpzkxV7Ek5QtRNjrmGoDXnE6exfShhKu'
-  },
+  // MelodyApi desactivada (caída, error 502). Con url vacía los descargadores la omiten.
+  MelodyApi: { url: '', key: null },
   yupra: { url: 'https://api.yupra.my.id', key: null },
   delirius: { url: 'https://api.delirius.store', key: null },
   siputzx: { url: 'https://api.siputzx.my.id', key: null }
