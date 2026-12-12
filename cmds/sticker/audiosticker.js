@@ -1,14 +1,16 @@
-import { prepareWAMessageMedia, proto, downloadMediaMessage, downloadContentFromMessage } from 'baileys';
+import { prepareWAMessageMedia, proto } from 'baileys';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import db from '#db';
 
 const execFileAsync = promisify(execFile);
 const MAX_SECONDS = 25;
 const SESSION_SECONDS = 60;
+const MAX_WEBP_BYTES = 880 * 1024;
 const sessions = globalThis.__nekoraAudioStickerSessions ??= new Map();
 
 function patchProto(p) {
@@ -65,80 +67,27 @@ function patchProto(p) {
   }
   M.__nekoraAudioStickerPatched = true;
 }
-
 function patchBaileys() { patchProto(proto); }
 
-function unwrap(raw = {}) {
-  let cur = raw;
-  for (let i = 0; i < 6; i++) {
-    const next = cur.ephemeralMessage?.message || cur.viewOnceMessageV2?.message ||
-      cur.viewOnceMessageV2Extension?.message || cur.viewOnceMessage?.message ||
-      cur.documentWithCaptionMessage?.message || cur.editedMessage?.message;
-    if (!next) break;
-    cur = next;
-  }
-  return cur;
-}
-
 function mediaInfo(node) {
-  if (!node) return { kind: null, mime: '', seconds: 0, media: null, type: null };
-  const container = unwrap(node.message || node.fakeObj?.message || {});
-  const type = node.mtype || node.type || Object.keys(container).find(k =>
-    /imageMessage|videoMessage|stickerMessage|audioMessage|documentMessage/i.test(k)) || '';
-  const direct = node.msg && typeof node.msg === 'object' &&
-    (node.msg.mediaKey || node.msg.url || node.msg.directPath || node.msg.mimetype) ? node.msg : null;
-  const media = direct || container[type] || container.videoMessage || container.imageMessage ||
-    container.stickerMessage || container.audioMessage || container.documentMessage ||
-    (node.mediaKey || node.url || node.directPath ? node : null);
-  const mime = String(node.mimetype || media?.mimetype || '').toLowerCase();
-  const seconds = Number(media?.seconds || node.seconds || node.msg?.seconds || 0);
-  if (/video/i.test(mime) || /videoMessage/i.test(type)) return { kind: 'video', mime: mime || 'video/mp4', seconds, media, type: 'video' };
-  if (/webp/i.test(mime) || /stickerMessage/i.test(type)) return { kind: 'webp', mime: 'image/webp', seconds, media, type: 'sticker' };
-  if (/image/i.test(mime) || /imageMessage/i.test(type)) return { kind: 'image', mime: mime || 'image/jpeg', seconds, media, type: 'image' };
-  if (/audio|ogg|opus|mpeg|mp3|wav|m4a|aac/i.test(mime) || /audioMessage/i.test(type)) {
-    return { kind: 'audio', mime: mime || 'audio/mpeg', seconds, media, type: 'audio' };
-  }
-  return { kind: null, mime: '', seconds: 0, media: null, type: null };
+  if (!node) return { kind: null, mime: '', seconds: 0 };
+  // Nekora's serializer exposes the media fields on msg.msg || msg,
+  // exactly as cmds/sticker/sticker.js reads them.
+  const media = node.msg || node;
+  const mime = String(media.mimetype || node.mimetype || '').toLowerCase();
+  const seconds = Number(media.seconds || node.seconds || 0);
+  if (/video/.test(mime)) return { kind: 'video', mime, seconds };
+  if (/webp/.test(mime)) return { kind: 'webp', mime, seconds };
+  if (/image/.test(mime)) return { kind: 'image', mime, seconds };
+  if (/audio|ogg|opus|mpeg|mp3|wav|m4a|aac/.test(mime)) return { kind: 'audio', mime, seconds };
+  return { kind: null, mime, seconds: 0 };
 }
 
-async function downloadBuffer(node, info, sock) {
+async function downloadBuffer(node) {
   if (!node) return null;
-  // Nekora serializer provides download() on msg and msg.quoted.
-  // Prefer it, just like the normal sticker command.
-  if (typeof node.download === 'function') {
-    try {
-      const buffer = await node.download();
-      if (Buffer.isBuffer(buffer) && buffer.length) return buffer;
-    } catch (error) {
-      console.warn('[AUDIO STICKER] download() failed:', error?.message || error);
-    }
-  }
-  // Fallback to Baileys' downloader using the original message object.
-  const messageObject = node.fakeObj?.message ? node.fakeObj : node;
-  if (messageObject?.message) {
-    try {
-      const buffer = await downloadMediaMessage(messageObject, 'buffer', {}, {
-        logger: { info() {}, error() {}, warn() {} },
-        reuploadRequest: sock?.updateMediaMessage
-      });
-      if (Buffer.isBuffer(buffer) && buffer.length) return buffer;
-    } catch (error) {
-      console.warn('[AUDIO STICKER] downloadMediaMessage() failed:', error?.message || error);
-    }
-  }
-  // Last fallback for a raw media object.
-  if (info?.media && info?.type) {
-    try {
-      const stream = await downloadContentFromMessage(info.media, info.type);
-      const chunks = [];
-      for await (const chunk of stream) chunks.push(chunk);
-      const buffer = Buffer.concat(chunks);
-      if (buffer.length) return buffer;
-    } catch (error) {
-      console.warn('[AUDIO STICKER] downloadContentFromMessage() failed:', error?.message || error);
-    }
-  }
-  return null;
+  // Same download method used by Nekora's native sticker command.
+  const buffer = await node.download();
+  return Buffer.isBuffer(buffer) && buffer.length ? buffer : null;
 }
 
 function exifPayload(pack, author) {
@@ -153,7 +102,6 @@ function exifPayload(pack, author) {
   data.writeUIntLE(json.length, 14, 4);
   return data;
 }
-
 async function addExif(buffer, pack, author) {
   const exif = exifPayload(pack, author);
   try {
@@ -165,35 +113,19 @@ async function addExif(buffer, pack, author) {
       image.exif = exif;
       return await image.save(null);
     }
-  } catch {}
-  if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') return buffer;
-  const chunks = [];
-  let offset = 12;
-  let hasVp8x = false;
-  while (offset + 8 <= buffer.length) {
-    const id = buffer.toString('ascii', offset, offset + 4);
-    const size = buffer.readUInt32LE(offset + 4);
-    const end = Math.min(buffer.length, offset + 8 + size + (size % 2));
-    const chunk = Buffer.from(buffer.subarray(offset, end));
-    if (id === 'VP8X') hasVp8x = true;
-    if (id !== 'EXIF') chunks.push(chunk);
-    offset = end;
+  } catch (error) {
+    console.warn('[NEKORA AUDIO STICKER] EXIF metadata fallback:', error?.message || error);
   }
-  if (!hasVp8x) {
-    const vp8x = Buffer.alloc(18);
-    vp8x.write('VP8X'); vp8x.writeUInt32LE(10, 4); vp8x[8] = 0x08;
-    vp8x.writeUIntLE(511, 12, 3); vp8x.writeUIntLE(511, 15, 3);
-    chunks.unshift(vp8x);
-  } else {
-    const vp = chunks.find(c => c.toString('ascii', 0, 4) === 'VP8X');
-    if (vp?.length >= 18) vp[8] |= 0x08;
-  }
-  const h = Buffer.alloc(8); h.write('EXIF'); h.writeUInt32LE(exif.length, 4);
-  const body = Buffer.concat([...chunks, h, exif, ...(exif.length % 2 ? [Buffer.from([0])] : [])]);
-  const riff = Buffer.alloc(12); riff.write('RIFF'); riff.writeUInt32LE(body.length + 4, 4); riff.write('WEBP', 8);
-  return Buffer.concat([riff, body]);
+  return buffer;
 }
 
+async function probeDuration(file) {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', ['-v','error','-show_entries','format=duration','-of','csv=p=0',file]);
+    const n = Number.parseFloat(stdout);
+    return Number.isFinite(n) ? n : 0;
+  } catch { return 0; }
+}
 async function convertVisual(buffer, kind) {
   if (kind === 'webp') return buffer;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nekora-as-'));
@@ -202,29 +134,30 @@ async function convertVisual(buffer, kind) {
   try {
     await fs.writeFile(input, buffer);
     const args = kind === 'video'
-      ? ['-y','-i',input,'-t',String(MAX_SECONDS),'-vf','fps=10,scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1','-c:v','libwebp','-lossless','0','-q:v','45','-loop','0','-an',output]
-      : ['-y','-i',input,'-vf','scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1','-c:v','libwebp','-q:v','80','-an',output];
-    await execFileAsync('ffmpeg', args);
-    return await fs.readFile(output);
+      ? ['-y','-i',input,'-t',String(MAX_SECONDS),'-vf','fps=15,scale=512:512:force_original_aspect_ratio=increase,crop=512:512,setsar=1,format=yuva420p','-c:v','libwebp_anim','-lossless','0','-q:v','55','-loop','0','-an',output]
+      : ['-y','-i',input,'-vf','scale=512:512:force_original_aspect_ratio=increase,crop=512:512,setsar=1,format=yuva420p','-c:v','libwebp','-q:v','85','-an',output];
+    await execFileAsync('ffmpeg', args, { maxBuffer: 8 * 1024 * 1024 });
+    const result = await fs.readFile(output);
+    if (result.length > MAX_WEBP_BYTES && kind === 'video') {
+      await execFileAsync('ffmpeg', ['-y','-i',input,'-t',String(MAX_SECONDS),'-vf','fps=10,scale=384:384:force_original_aspect_ratio=increase,crop=384:384,setsar=1,format=yuva420p','-c:v','libwebp_anim','-q:v','38','-loop','0','-an',output], { maxBuffer: 8 * 1024 * 1024 });
+      return await fs.readFile(output);
+    }
+    return result;
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
-
 async function makeOpus(buffer, ext, sock, fallback = 0) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nekora-audio-'));
   const input = path.join(dir, `audio.${ext}`);
   const output = path.join(dir, 'audio.ogg');
   try {
     await fs.writeFile(input, buffer);
-    const { stderr } = await execFileAsync('ffmpeg', ['-y','-i',input,'-vn','-map','0:a:0','-t',String(MAX_SECONDS),'-af','aresample=48000:async=1:first_pts=0','-c:a','libopus','-b:a','48k','-ac','1','-ar','48000','-application','audio','-f','ogg',output]);
+    const { stderr } = await execFileAsync('ffmpeg', ['-y','-i',input,'-vn','-map','0:a:0','-t',String(MAX_SECONDS),'-af','aresample=48000:async=1:first_pts=0','-c:a','libopus','-b:a','48k','-ac','1','-ar','48000','-application','audio','-f','ogg',output], { maxBuffer: 8 * 1024 * 1024 });
     const ogg = await fs.readFile(output);
-    if (ogg.length < 200) throw new Error('El audio está vacío o no contiene sonido.');
+    if (ogg.length < 200) throw new Error('El audio está vacío o el video no contiene pista de sonido.');
     const times = [...String(stderr).matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)];
     const last = times.at(-1);
     const seconds = last ? Number(last[1])*3600 + Number(last[2])*60 + Number(last[3]) : fallback || 5;
-    const prepared = await prepareWAMessageMedia(
-      { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true },
-      { upload: sock.waUploadToServer }
-    );
+    const prepared = await prepareWAMessageMedia({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { upload: sock.waUploadToServer });
     const audio = prepared.audioMessage;
     audio.seconds = Math.max(1, Math.min(MAX_SECONDS, Math.round(seconds)));
     audio.ptt = true;
@@ -233,7 +166,6 @@ async function makeOpus(buffer, ext, sock, fallback = 0) {
     return audio;
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
-
 async function sendAudioSticker(sock, chat, webp, animated, audio) {
   patchBaileys();
   const prepared = await prepareWAMessageMedia({ sticker: webp, isAnimated: animated }, { upload: sock.waUploadToServer });
@@ -246,101 +178,88 @@ async function sendAudioSticker(sock, chat, webp, animated, audio) {
   };
   await sock.relayMessage(chat, payload, {});
 }
-
-function sessionKey(msg) { return `${msg.chat}:${msg.sender}`; }
+const sessionKey = msg => `${msg.chat}:${msg.sender}`;
 function clearSession(key) {
-  const session = sessions.get(key);
-  if (session?.timer) clearTimeout(session.timer);
+  const s = sessions.get(key);
+  if (s?.timer) clearTimeout(s.timer);
   sessions.delete(key);
 }
-function getPack(text, msg) {
-  const parts = String(text || '').split('|').map(s => s.trim());
+async function getPack(text, msg) {
+  const user = await db.getUser(msg.sender);
+  const parts = String(text || '').replace(/-\w+/g, '').trim().split(/[|•]/).map(s => s.trim());
   return {
-    pack: parts[0] || global.packname || global.stickpack || global.namaBot || 'Nekora',
-    author: parts[1] || global.author || global.stickauth || msg.pushName || 'Nekora Bot'
+    pack: parts[0] || user?.metadatos || global.packname || 'Nekora',
+    author: parts[1] || user?.metadatos2 || (user?.name ? `@${user.name}` : global.author || 'Nekora Bot')
   };
 }
-function isAnimatedWebp(buffer) {
-  return buffer.includes(Buffer.from('ANIM')) || (buffer.toString('ascii',12,16) === 'VP8X' && (buffer[20] & 2) !== 0);
-}
+const audioExt = mime => /ogg|opus/i.test(mime) ? 'ogg' : /m4a|aac|mp4/i.test(mime) ? 'm4a' : /wav/i.test(mime) ? 'wav' : 'mp3';
 
-async function processSession(msg, sock, send, session, audioNode, audioInfo) {
+async function processSession(msg, sock, session, audioNode, audioInfo) {
   const key = sessionKey(msg);
   session.processing = true;
   try {
-    const buffer = await downloadBuffer(audioNode, audioInfo, sock);
-    if (!buffer?.length) throw new Error('No pude descargar el audio.');
-    const ext = audioInfo.kind === 'video' ? 'mp4' : /ogg|opus/i.test(audioInfo.mime) ? 'ogg' : /m4a|aac|mp4/i.test(audioInfo.mime) ? 'm4a' : 'mp3';
-    const audio = await makeOpus(buffer, ext, sock, audioInfo.seconds);
+    const buffer = await downloadBuffer(audioNode);
+    if (!buffer) throw new Error('No pude descargar el audio. Envíalo nuevamente.');
+    const audio = await makeOpus(buffer, audioExt(audioInfo.mime), sock, audioInfo.seconds);
     await sendAudioSticker(sock, msg.chat, session.webp, session.animated, audio);
     clearSession(key);
-    await send('✅ Audio Sticker creado.');
+    await msg.reply('✅ Audio Sticker creado.');
   } catch (error) {
     session.processing = false;
     console.error('[NEKORA AUDIO STICKER]', error);
-    await send(`❌ No pude combinar el audio: ${error.message || error}`);
+    await msg.reply(`❌ No pude combinar el audio: ${error.message || error}`);
   }
 }
 
-async function run({ msg, sock, text = '', usedPrefix = '.', command = 'audiosticker' }) {
-  const send = value => msg.reply(value);
+async function run({ msg, sock, text = '', usedPrefix = '.', command = 'asticker' }) {
   const key = sessionKey(msg);
   const active = sessions.get(key);
-  if (/^(batal|cancel|stop)$/i.test(String(text).trim())) {
-    if (!active) return send('No tienes una sesión activa.');
+  if (/^(cancelar|batal|cancel|stop)$/i.test(String(text).trim())) {
+    if (!active) return msg.reply('No tienes una sesión activa.');
     clearSession(key);
-    return send('✅ Sesión cancelada.');
+    return msg.reply('✅ Sesión cancelada.');
   }
-
   const own = mediaInfo(msg);
-  const quoted = mediaInfo(msg.quoted);
+  const quotedNode = msg.quoted;
+  const quoted = mediaInfo(quotedNode);
   const ownVisual = ['video','image','webp'].includes(own.kind);
   const quotedVisual = ['video','image','webp'].includes(quoted.kind);
   const ownAudio = own.kind === 'audio';
   const quotedAudio = quoted.kind === 'audio';
 
   if (active && !active.processing && (ownAudio || quotedAudio) && !ownVisual) {
-    return processSession(msg, sock, send, active, ownAudio ? msg : msg.quoted, ownAudio ? own : quoted);
+    return processSession(msg, sock, active, ownAudio ? msg : quotedNode, ownAudio ? own : quoted);
   }
   if (!ownVisual && !quotedVisual) {
-    if (ownAudio || quotedAudio) return send(`Primero envía una foto o sticker con ${usedPrefix}${command}; después tendrás ${SESSION_SECONDS} segundos para enviar el audio.`);
-    return send(
-      `🔊 *AUDIO STICKER - NEKORA*\n\n` +
-      `• Foto + audio: responde a una foto con ${usedPrefix}${command}, luego envía el audio.\n` +
-      `• Vídeo: responde a un vídeo de hasta ${MAX_SECONDS}s con ${usedPrefix}${command}; usará su propio sonido.\n` +
-      `• Pack personalizado: ${usedPrefix}${command} Pack|Autor\n` +
-      `• Sesión de foto: ${SESSION_SECONDS} segundos. Cancelar: ${usedPrefix}${command} batal`
-    );
+    if (ownAudio || quotedAudio) return msg.reply(`Primero responde a una foto o sticker con ${usedPrefix}${command}; después tendrás ${SESSION_SECONDS} segundos para enviar el audio.`);
+    return msg.reply(`🔊 *AUDIO STICKER - NEKORA*\n\n• Vídeo: responde a un vídeo de hasta ${MAX_SECONDS}s con ${usedPrefix}${command}; usa su sonido.\n• Foto/sticker: responde con ${usedPrefix}${command} y luego envía un audio.\n• Pack personalizado: ${usedPrefix}${command} Pack|Autor\n• Sesión: ${SESSION_SECONDS}s. Cancelar: ${usedPrefix}${command} cancelar`);
   }
 
   try {
-    const visualNode = ownVisual ? msg : msg.quoted;
+    const visualNode = ownVisual ? msg : quotedNode;
     const visualInfo = ownVisual ? own : quoted;
     if (visualInfo.kind === 'video' && visualInfo.seconds > MAX_SECONDS) {
-      return send(`El vídeo no puede superar ${MAX_SECONDS} segundos.`);
+      return msg.reply(`❖ El video no puede durar más de ${MAX_SECONDS} segundos.`);
     }
-    const buffer = await downloadBuffer(visualNode, visualInfo, sock);
-    if (!buffer?.length) throw new Error('No pude descargar la foto o vídeo.');
-    const { pack, author } = getPack(text, msg);
-    const raw = await convertVisual(buffer, visualInfo.kind);
-    const webp = await addExif(raw, pack, author);
-    const animated = visualInfo.kind === 'video' || isAnimatedWebp(webp);
+    const buffer = await downloadBuffer(visualNode);
+    if (!buffer) throw new Error('No pude descargar la foto o el video. Inténtalo otra vez.');
+    const { pack, author } = await getPack(text, msg);
+    const webp = await addExif(await convertVisual(buffer, visualInfo.kind), pack, author);
+    const animated = visualInfo.kind === 'video' || (visualInfo.kind === 'webp' && (buffer.includes(Buffer.from('ANIM')) || buffer.includes(Buffer.from('ANMF'))));
 
     if (visualInfo.kind !== 'video' && (ownAudio || quotedAudio)) {
-      const audioNode = ownAudio ? msg : msg.quoted;
+      const audioNode = ownAudio ? msg : quotedNode;
       const audioInfo = ownAudio ? own : quoted;
-      const audioBuffer = await downloadBuffer(audioNode, audioInfo, sock);
-      if (!audioBuffer?.length) throw new Error('No pude descargar el audio seleccionado.');
-      const audioExt = /ogg|opus/i.test(audioInfo.mime) ? 'ogg' : /m4a|aac|mp4/i.test(audioInfo.mime) ? 'm4a' : 'mp3';
-      const audio = await makeOpus(audioBuffer, audioExt, sock, audioInfo.seconds);
+      const audioBuffer = await downloadBuffer(audioNode);
+      if (!audioBuffer) throw new Error('No pude descargar el audio seleccionado.');
+      const audio = await makeOpus(audioBuffer, audioExt(audioInfo.mime), sock, audioInfo.seconds);
       await sendAudioSticker(sock, msg.chat, webp, animated, audio);
-      return send('✅ Audio Sticker creado.');
+      return msg.reply('✅ Audio Sticker creado.');
     }
-
     if (visualInfo.kind === 'video') {
       const audio = await makeOpus(buffer, 'mp4', sock, visualInfo.seconds);
       await sendAudioSticker(sock, msg.chat, webp, true, audio);
-      return send('✅ Audio Sticker animado creado.');
+      return msg.reply('✅ Audio Sticker animado creado.');
     }
 
     const timer = setTimeout(() => {
@@ -349,37 +268,33 @@ async function run({ msg, sock, text = '', usedPrefix = '.', command = 'audiosti
         sock.sendMessage(msg.chat, { text: '⌛ La sesión de Audio Sticker expiró. Envía la foto otra vez para comenzar.' }, { quoted: msg }).catch(() => {});
       }
     }, SESSION_SECONDS * 1000);
-    sessions.set(key, { webp, animated, pack, author, expiresAt: Date.now() + SESSION_SECONDS * 1000, processing: false, timer });
-    return send(`✨ *Sesión Audio Sticker activa*\n\nPack: ${pack}\nAutor: ${author}\nTipo: ${animated ? 'Animado' : 'Estático'}\nDuración del audio: máximo ${MAX_SECONDS}s\n\nEnvía un audio/nota de voz en este chat durante los próximos ${SESSION_SECONDS}s.\nCancela con ${usedPrefix}${command} batal.`);
+    sessions.set(key, { webp, animated, expiresAt: Date.now() + SESSION_SECONDS * 1000, processing: false, timer });
+    return msg.reply(`✨ *Sesión Audio Sticker activa*\n\nPack: ${pack}\nAutor: ${author}\nTipo: ${animated ? 'Animado' : 'Estático'}\nAudio máximo: ${MAX_SECONDS}s\n\nEnvía un audio/nota de voz en este chat durante ${SESSION_SECONDS}s.\nCancela con ${usedPrefix}${command} cancelar.`);
   } catch (error) {
     console.error('[NEKORA AUDIO STICKER]', error);
-    return send(`❌ Error creando el Audio Sticker: ${error.message || error}. Comprueba que FFmpeg esté instalado.`);
+    return msg.reply(`❌ Error creando el Audio Sticker: ${error.message || error}. Comprueba que FFmpeg y ffprobe estén instalados.`);
   }
 }
-
 async function before({ msg, sock }) {
-  if (!msg || msg.fromMe) return false;
+  if (!msg || msg.key?.fromMe) return false;
   const key = sessionKey(msg);
   const session = sessions.get(key);
   if (!session || session.processing || Date.now() > session.expiresAt) {
     if (session && Date.now() > session.expiresAt) clearSession(key);
     return false;
   }
-  const body = String(msg.text || msg.body || '').trim();
-  if (/^[./!#]?(audiosticker|stikeraudio|stickeraudio|figurinhasom|saudio)\b/i.test(body)) return false;
   const own = mediaInfo(msg);
   const quoted = mediaInfo(msg.quoted);
+  const body = String(msg.text || msg.body || '').trim();
+  if (/^[./!#]?(asticker|audiosticker|stikeraudio|stickeraudio|saudio)\b/i.test(body)) return false;
   if (own.kind !== 'audio' && !(quoted.kind === 'audio' && !body)) return false;
-  const node = own.kind === 'audio' ? msg : msg.quoted;
-  const info = own.kind === 'audio' ? own : quoted;
-  await processSession(msg, sock, value => msg.reply(value), session, node, info);
-  return true;
+  return processSession(msg, sock, session, own.kind === 'audio' ? msg : msg.quoted, own.kind === 'audio' ? own : quoted);
 }
 
 export default {
-  command: ['audiosticker', 'stikeraudio', 'stickeraudio', 'figurinhasom', 'saudio'],
+  command: ['asticker', 'audiosticker', 'stikeraudio', 'stickeraudio', 'saudio'],
   category: 'stickers',
-  description: 'Crea stickers estáticos o animados con sonido.',
+  description: 'Crea stickers estáticos o animados con sonido (foto + audio o vídeo).',
   run,
   before
 };
