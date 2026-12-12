@@ -20,6 +20,7 @@ const chatData = await db.getChat(msg.chat)
 const settings = await db.getSettings(botJid)  
 
   const isOwner = global.owner.map(num => num + '@s.whatsapp.net').includes(sender);
+  const isBotOwner = settings.owner === sender;
   const isROwner = [botJid, ...(settings.owner ? [settings.owner] : []), ...global.owner.map(num => num + '@s.whatsapp.net')].includes(sender);
 
   let groupMetadata = null;
@@ -237,6 +238,14 @@ try {
   if (userStats && userStats.stats && userStats.stats[today]) {
     userStats.stats[today].cmds++
     await db.updateChatUser(msg.chat, msg.sender, 'stats', userStats.stats)
+  }
+
+  const premiumCommands = new Set(['setbotname','setname','setbanner','setmenubanner','setbotcurrency','setbotlink','setlink','setbotowner','setbotprefix','setpfp','setusername','setstatus','setgpbanner','setgpdesc','setwelcome','setbye','setpackmeta','setpackname','setpackdesc','setpackprivate','setpackpublic']);
+  if (premiumCommands.has(command) && !isOwner) {
+    const premiumUser = await db.getUser(sender);
+    const activePremium = premiumUser?.plan === 'premium' && Number(premiumUser.premiumUntil || 0) > Date.now();
+    const socketOwnerPremium = isBotOwner && sock.panelTier === 'premium';
+    if (!activePremium && !socketOwnerPremium) return msg.reply('✦ Este comando es exclusivo de *Nekora Premium*.\nActiva Premium desde el panel o consulta al administrador.');
   }
 
   await cmdData.run({ msg, sock, args, command, usedPrefix, text, groupMetadata, participants, isAdmins, isBotAdmins, isOwner, __dirname: global.plugins[cmdData.pluginKey]?.dirname });

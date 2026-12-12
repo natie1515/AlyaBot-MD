@@ -32,8 +32,16 @@ export async function startSubBot(
   phone = '',
   chatId = '',
   isCommand = false,
+  panelOptions = null,
 ) {
-  const id = phone || (msg?.sender || '').split('@')[0];
+  const id = panelOptions?.socketId || phone || (msg?.sender || '').split('@')[0];
+  if (!panelOptions) {
+    try {
+      const panelDB = JSON.parse(fs.readFileSync(path.resolve('data/panel-data.json'), 'utf8'));
+      const saved = panelDB.socketRecords?.[id];
+      if (saved) panelOptions = { socketId: saved.id, ownerEmail: saved.email, ownerJid: saved.ownerJid, tier: saved.instance, config: saved.config || {} };
+    } catch {}
+  }
   const sessionFolder = `./Sessions/Subs/${id}`;
   const senderId = msg?.sender;
 
@@ -67,6 +75,11 @@ export async function startSubBot(
   clientes.triggerClient = client;
   clientes.triggerIsCode = isCode;
   clientes.sessionFolder = sessionFolder;
+  clientes.panelSocketId = panelOptions?.socketId || null;
+  clientes.panelOwnerEmail = panelOptions?.ownerEmail || null;
+  clientes.panelTier = panelOptions?.tier || 'free';
+  clientes.panelOwnerJid = panelOptions?.ownerJid || null;
+  clientes.panelConfig = panelOptions?.config || {};
   
   clientes.ev.on('creds.update', saveCreds);
 
@@ -109,8 +122,20 @@ export async function startSubBot(
 
       clientes.uptime = Date.now();
       clientes.isInit = true;
+      clientes.panelConnectedAt = new Date().toISOString();
       clientes.userId = cleanJid(clientes.user?.id?.split('@')[0]);
       const botDir = clientes.userId + '@s.whatsapp.net';
+      if (clientes.panelSocketId) {
+        try {
+          const socketSettings = await db.getSettings(botDir);
+          if (clientes.panelOwnerJid) await db.updateSettings(botDir, 'owner', clientes.panelOwnerJid);
+          const cfg = clientes.panelConfig || {};
+          for (const [key, value] of Object.entries({ namebot2: cfg.name, currency: cfg.currency, banner: cfg.banner, prefijo: cfg.prefix })) {
+            if (value !== undefined && value !== null && String(value).trim()) await db.updateSettings(botDir, key, value);
+          }
+          clientes.panelSettingsId = botDir;
+        } catch (error) { console.error('[panel socket config]', error?.message || error); }
+      }
       
       if (!global.conns.find((c) => c.userId === clientes.userId)) {
         global.conns.push(clientes);
@@ -150,7 +175,7 @@ export async function startSubBot(
             ),
           );
           setTimeout(() => {
-            startSubBot(msg, client, caption, isCode, phone, chatId, isCommand);
+            startSubBot(msg, client, caption, isCode, phone, chatId, isCommand, panelOptions);
           }, 3000);
         } else {
           console.log(
@@ -175,7 +200,7 @@ export async function startSubBot(
         ].includes(reason)
       ) {
         setTimeout(() => {
-          startSubBot(msg, client, caption, isCode, phone, chatId, isCommand);
+          startSubBot(msg, client, caption, isCode, phone, chatId, isCommand, panelOptions);
         }, 3000);
         return;
       }
@@ -183,6 +208,17 @@ export async function startSubBot(
       setTimeout(() => {
         startSubBot(msg, client, caption, isCode, phone, chatId, isCommand);
       }, 3000);
+    }
+
+    if (qr && panelOptions?.onPairing) {
+      try {
+        if (isCode) {
+          const pairing = await clientes.requestPairingCode(phone);
+          await panelOptions.onPairing({ method: 'code', code: pairing?.match(/.{1,4}/g)?.join('-') || pairing });
+        } else {
+          await panelOptions.onPairing({ method: 'qr', qr });
+        }
+      } catch (error) { await panelOptions.onPairing({ error: error?.message || String(error) }); }
     }
 
     if (qr && isCode && phone && client && chatId && commandFlags[senderId]) {

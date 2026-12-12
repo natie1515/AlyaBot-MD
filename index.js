@@ -13,6 +13,7 @@ import cmdsLoader from '#cmdsloader';
 import "#db";
 import { startSubBot } from '#subs';
 import db from '#db';
+import '#panel';
 
 const log = {
   info: (msg) => console.log(chalk.bgBlue.white.bold(` INFO `), chalk.white(msg)),
@@ -38,8 +39,8 @@ function normalizePhone(input) {
 
 console.log(chalk.blue.bold('\n INICIANDO SISTEMA ...'))
 console.log(chalk.cyan(`
-      Stellar | Wa Bot
-     Powered by I'm Diego ~
+      Nekora | WhatsApp Bot
+     Nekora Bot Manager
 `))
 
 const BOT_TYPES = [
@@ -109,6 +110,10 @@ if (methodCodeQR) {
     phoneNumber = normalizePhone(phoneInput);
   }
 } else if (!fs.existsSync("./Sessions/Owner/creds.json")) {
+  if (!process.stdin.isTTY) {
+    opcion = process.env.BOT_PAIRING_METHOD === 'code' ? '2' : '1';
+    if (opcion === '2') phoneNumber = normalizePhone(process.env.BOT_PHONE_NUMBER || '');
+  } else {
     opcion = readlineSync.question(`╭${lineM}  
 ┊ ${chalk.blueBright('╭┅┅┅┅┅┅┅┅┅┅┅┅┅┅┅')}
 ┊ ${chalk.blueBright('┊')} ${chalk.blue.bgBlue.bold.cyan('METODO DE VINCULACION')}
@@ -133,6 +138,8 @@ if (methodCodeQR) {
     phoneNumber = normalizePhone(phoneInput);
   }
 }
+
+  }
 
 let bootTime = Date.now();
 let reconexion = 0;

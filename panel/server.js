@@ -1,0 +1,351 @@
+import express from 'express';
+import { OAuth2Client } from 'google-auth-library';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import multer from 'multer';
+import db from '#db';
+import { startSubBot } from '#subs';
+import QRCode from 'qrcode';
+import bcrypt from 'bcryptjs';
+import nodemailer from 'nodemailer';
+
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+const HOST = '0.0.0.0';
+const ADMIN_EMAIL = (process.env.PANEL_ADMIN_EMAIL || 'danivelasco745@gmail.com').toLowerCase();
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
+const SESSION_SECRET = process.env.SESSION_SECRET;
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
+const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASS = process.env.SMTP_PASS || '';
+const SMTP_FROM = process.env.SMTP_FROM || SMTP_USER;
+const authAttempts = new Map();
+const ENV_BASE_URL = (process.env.PANEL_BASE_URL || '').replace(/\/$/, '');
+const publicBaseUrl = req => {
+  const configured = String(data.settings?.publicBaseUrl || ENV_BASE_URL || '').trim().replace(/\/$/, '');
+  if (configured) return configured;
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  return host ? proto + '://' + host : '';
+};
+const createOAuth = redirectUrl => GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET
+  ? new OAuth2Client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, redirectUrl + '/auth/google/callback')
+  : null;
+const DATA_DIR = path.resolve('data');
+const DB_FILE = path.join(DATA_DIR, 'panel-data.json');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+app.use('/uploads', express.static(UPLOAD_DIR, { fallthrough: false, maxAge: '7d' }));
+const panelSessions = new Map();
+const upload = multer({ storage: multer.diskStorage({ destination: (_req, _file, cb) => cb(null, UPLOAD_DIR), filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname).toLowerCase()) }), limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, /^image\/(png|jpeg|webp|gif)$/.test(file.mimetype)) });
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const readDB = () => {
+  try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
+  catch { return { users: {}, tokens: {}, payments: [], socketRecords: {}, settings: { paypalMode: process.env.PAYPAL_MODE || 'sandbox', paypalClientId: process.env.PAYPAL_CLIENT_ID || '', paypalClientSecret: process.env.PAYPAL_CLIENT_SECRET || '', currency: process.env.PAYPAL_CURRENCY || 'USD', prices: { month: '2.55', twoMonths: '4.80', year: '27.38' } } }; }
+};
+let data = readDB();
+data.settings ||= {};
+data.emailTokens ||= {};
+data.users ||= {};
+Object.assign(data.settings, {
+  paypalMode: data.settings.paypalMode || process.env.PAYPAL_MODE || 'sandbox',
+  paypalClientId: data.settings.paypalClientId || process.env.PAYPAL_CLIENT_ID || '',
+  paypalClientSecret: data.settings.paypalClientSecret || process.env.PAYPAL_CLIENT_SECRET || '',
+  currency: data.settings.currency || process.env.PAYPAL_CURRENCY || 'USD',
+  prices: { month: '2.55', twoMonths: '4.80', year: '27.38', ...(data.settings.prices || {}) },
+  publicBaseUrl: data.settings.publicBaseUrl || ''
+});
+const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(tmp, DB_FILE); };
+const b64 = v => Buffer.from(JSON.stringify(v)).toString('base64url');
+const sign = v => crypto.createHmac('sha256', SESSION_SECRET || 'missing-session-secret').update(v).digest('base64url');
+const cookie = (res, value) => res.setHeader('Set-Cookie', 'stellar_session=' + value + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800');
+const getSession = req => {
+  const raw = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('stellar_session='))?.slice(16);
+  if (!raw) return null;
+  const [payload, signature] = raw.split('.');
+  if (!payload || !signature || !SESSION_SECRET) return null;
+  const expected = sign(payload);
+  const a = Buffer.from(signature), b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try { const session = JSON.parse(Buffer.from(payload, 'base64url').toString()); return session.exp > Date.now() ? session : null; } catch { return null; }
+};
+const requireAuth = (req, res, next) => { req.user = getSession(req); if (!req.user) return res.status(401).json({ error: 'Inicia sesión con tu cuenta Nekora o Google.' }); next(); };
+const requireAdmin = (req, res, next) => { if (req.user?.email?.toLowerCase() !== ADMIN_EMAIL) return res.status(403).json({ error: 'Acceso exclusivo de administración.' }); next(); };
+
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '32kb' }));
+app.use(express.static(path.resolve('panel/public')));
+const cleanUsername = value => String(value || '').normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 24);
+const validEmail = value => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(value || '')) && String(value).length <= 254;
+const findUserByLogin = value => { const login = String(value || '').trim().toLowerCase(); return Object.values(data.users).find(u => u.email?.toLowerCase() === login || u.username?.toLowerCase() === login); };
+const authSession = (res, email) => { const payload = b64({ email, exp: Date.now() + 7 * 86400000 }); cookie(res, payload + '.' + sign(payload)); };
+const sendAccountMail = async ({ to, subject, title, intro, button, url, footer }) => {
+  if (!SMTP_USER || !SMTP_PASS) throw new Error('El correo no está configurado. Añade SMTP_USER y SMTP_PASS en las variables del hosting.');
+  const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: SMTP_PORT === 465, auth: { user: SMTP_USER, pass: SMTP_PASS } });
+  const html = '<!doctype html><html><body style="margin:0;background:#08070d;padding:32px 12px;font-family:Arial,sans-serif;color:#fff"><div style="max-width:560px;margin:auto;background:#111018;border:1px solid #30283e;border-radius:26px;overflow:hidden"><div style="padding:30px;background:linear-gradient(120deg,#31165b,#12101b);text-align:center"><div style="display:inline-block;background:linear-gradient(135deg,#a65aff,#6335d5);border-radius:16px;padding:12px 18px;font-size:22px;font-weight:bold">✦ NEKORA</div><h1 style="font-size:28px;margin:20px 0 0">' + title + '</h1></div><div style="padding:30px"><p style="font-size:16px;line-height:1.7;color:#d4d0dc">' + intro + '</p><p style="text-align:center;margin:30px 0"><a href="' + url + '" style="display:inline-block;background:linear-gradient(100deg,#a65aff,#7137e8);padding:16px 28px;border-radius:14px;color:#fff;text-decoration:none;font-weight:bold">' + button + '</a></p><p style="font-size:12px;line-height:1.7;color:#96909f">Si el botón no funciona, copia este enlace:<br><a style="color:#bd91ff;word-break:break-all" href="' + url + '">' + url + '</a></p><hr style="border:0;border-top:1px solid #30283e;margin:26px 0"><p style="font-size:12px;color:#8f8998">' + (footer || 'Equipo Nekora') + '</p></div></div></body></html>';
+  await transporter.sendMail({ from: SMTP_FROM || SMTP_USER, to, subject, text: title + '\\n\\n' + intro + '\\n' + url, html });
+};
+const throttleAuth = (req, res, next) => { const key = String(req.ip || req.socket.remoteAddress || 'unknown'); const now = Date.now(); const old = authAttempts.get(key) || { count: 0, reset: now + 900000 }; if (now > old.reset) { old.count = 0; old.reset = now + 900000; } old.count++; authAttempts.set(key, old); if (old.count > 30) return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos.' }); next(); };
+app.post('/auth/register', throttleAuth, async (req, res) => {
+  try {
+    if (!SESSION_SECRET) return res.status(503).json({ error: 'El administrador debe configurar SESSION_SECRET.' });
+    if (!SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: 'El administrador todavía no configuró el correo SMTP.' });
+    const username = cleanUsername(req.body?.username), email = String(req.body?.email || '').trim().toLowerCase(), password = String(req.body?.password || '');
+    if (username.length < 5) return res.status(400).json({ error: 'El usuario debe tener al menos 5 letras o números.' });
+    if (!validEmail(email)) return res.status(400).json({ error: 'Introduce un correo electrónico válido.' });
+    if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' });
+    if (data.users[email]) return res.status(409).json({ error: 'Ese correo ya tiene una cuenta. Inicia sesión o recupera tu contraseña.' });
+    if (Object.values(data.users).some(u => u.username?.toLowerCase() === username)) return res.status(409).json({ error: 'Ese nombre de usuario ya está ocupado.' });
+    const token = crypto.randomBytes(32).toString('hex'), tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    data.users[email] = { email, username, name: username, passwordHash: await bcrypt.hash(password, 12), emailVerified: false, createdAt: new Date().toISOString(), plan: 'free', tokens: 0 };
+    data.emailTokens[tokenHash] = { email, purpose: 'verify', expiresAt: Date.now() + 1800000 }; save();
+    const url = publicBaseUrl(req) + '/auth/verify?token=' + token;
+    try { await sendAccountMail({ to: email, subject: 'Confirma tu cuenta Nekora ✦', title: '¡Bienvenido a Nekora!', intro: 'Hola ' + username + ', confirma tu correo para activar tu cuenta. Este enlace caduca en 30 minutos.', button: 'Verificar mi cuenta', url, footer: 'Si no creaste esta cuenta, ignora este mensaje.' }); }
+    catch (mailError) { delete data.users[email]; delete data.emailTokens[tokenHash]; save(); throw mailError; }
+    res.status(201).json({ ok: true, message: 'Te enviamos un correo de confirmación. Revisa también spam.' });
+  } catch (e) { console.error('[register]', e.message); res.status(503).json({ error: e.message || 'No se pudo crear la cuenta.' }); }
+});
+app.get('/auth/verify', (req, res) => { const token = String(req.query.token || ''), hash = crypto.createHash('sha256').update(token).digest('hex'), item = data.emailTokens[hash]; if (!item || item.purpose !== 'verify' || item.expiresAt < Date.now()) return res.status(400).send('El enlace de confirmación no es válido o ha caducado.'); const user = data.users[item.email]; if (!user) return res.status(400).send('No encontramos la cuenta.'); user.emailVerified = true; user.verifiedAt = new Date().toISOString(); delete data.emailTokens[hash]; save(); authSession(res, item.email); res.redirect('/home?verified=1'); });
+app.post('/auth/login', throttleAuth, async (req, res) => { const user = findUserByLogin(req.body?.login); if (!user?.passwordHash) return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' }); if (!user.emailVerified) return res.status(403).json({ error: 'Primero confirma tu correo electrónico.' }); const ok = await bcrypt.compare(String(req.body?.password || ''), user.passwordHash); if (!ok) return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' }); user.lastLogin = new Date().toISOString(); save(); authSession(res, user.email); res.json({ ok: true }); });
+app.post('/auth/forgot', throttleAuth, async (req, res) => { const user = findUserByLogin(req.body?.login); const generic = 'Si existe una cuenta con esos datos, enviaremos un enlace de recuperación.'; if (!user) return res.json({ ok: true, message: generic }); if (!SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: 'El administrador todavía no configuró el correo SMTP.' }); const token = crypto.randomBytes(32).toString('hex'), hash = crypto.createHash('sha256').update(token).digest('hex'); data.emailTokens[hash] = { email: user.email, purpose: 'reset', expiresAt: Date.now() + 1800000 }; save(); try { const url = publicBaseUrl(req) + '/?reset=' + token; await sendAccountMail({ to: user.email, subject: 'Recupera tu contraseña Nekora', title: 'Restablece tu contraseña', intro: 'Recibimos una solicitud para cambiar la contraseña. El enlace es válido durante 30 minutos.', button: 'Crear nueva contraseña', url, footer: 'Si no solicitaste este cambio, ignora el mensaje.' }); } catch (e) { delete data.emailTokens[hash]; save(); console.error('[forgot]', e.message); return res.status(503).json({ error: 'No pudimos enviar el correo. Comprueba SMTP.' }); } res.json({ ok: true, message: generic }); });
+app.post('/auth/reset', throttleAuth, async (req, res) => { const token = String(req.body?.token || ''), password = String(req.body?.password || ''); if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' }); const hash = crypto.createHash('sha256').update(token).digest('hex'), item = data.emailTokens[hash]; if (!item || item.purpose !== 'reset' || item.expiresAt < Date.now()) return res.status(400).json({ error: 'El enlace no es válido o ha caducado.' }); const user = data.users[item.email]; if (!user) return res.status(400).json({ error: 'Cuenta no encontrada.' }); user.passwordHash = await bcrypt.hash(password, 12); user.passwordChangedAt = new Date().toISOString(); delete data.emailTokens[hash]; save(); res.json({ ok: true, message: 'Contraseña actualizada. Ya puedes iniciar sesión.' }); });
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'Nekora Panel', port: PORT }));
+app.get('/auth/google', (req, res) => {
+  const baseUrl = publicBaseUrl(req);
+  const oauth = createOAuth(baseUrl);
+  if (!oauth || !SESSION_SECRET || !baseUrl.startsWith('https://')) return res.status(503).send('Configura Google OAuth, SESSION_SECRET y un dominio HTTPS público en Administración o en el hosting.');
+  const state = crypto.randomBytes(24).toString('hex');
+  const signedState = state + '.' + sign(state);
+  res.setHeader('Set-Cookie', 'stellar_oauth=' + signedState + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
+  res.redirect(oauth.generateAuthUrl({ access_type: 'online', prompt: 'select_account', scope: ['openid', 'email', 'profile'], state }));
+});
+app.get('/auth/google/callback', async (req, res) => {
+  try {
+
+    const oauth = createOAuth(publicBaseUrl(req));
+    const saved = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('stellar_oauth='))?.slice(14) || '';
+    const [state, signature] = saved.split('.');
+    if (!state || state !== req.query.state || signature !== sign(state)) return res.status(400).send('Estado OAuth inválido.');
+    if (!oauth) return res.status(503).send('Google OAuth no está configurado.');
+    const { tokens } = await oauth.getToken(String(req.query.code || ''));
+    const ticket = await oauth.verifyIdToken({ idToken: tokens.id_token, audience: GOOGLE_CLIENT_ID });
+    const p = ticket.getPayload();
+    if (!p?.email_verified || !p.email) return res.status(403).send('Google requiere un correo verificado.');
+    const email = p.email.toLowerCase();
+    data.users[email] ||= { email, name: p.name || email, picture: p.picture || '', createdAt: new Date().toISOString(), plan: 'free', tokens: 0 };
+    data.users[email].name = p.name || data.users[email].name;
+    data.users[email].emailVerified = true;
+    data.users[email].picture = p.picture || data.users[email].picture;
+    data.users[email].lastLogin = new Date().toISOString();
+    save();
+    const payload = b64({ email, exp: Date.now() + 7 * 86400000 });
+    cookie(res, payload + '.' + sign(payload));
+    res.setHeader('Set-Cookie', ['stellar_session=' + payload + '.' + sign(payload) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800', 'stellar_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0']);
+    res.redirect('/home');
+  } catch (e) { console.error('[panel oauth]', e.message); res.status(400).send('No se pudo completar el inicio de sesión con Google.'); }
+});
+app.post('/auth/logout', (_req, res) => { res.setHeader('Set-Cookie', 'stellar_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'); res.json({ ok: true }); });
+app.get('/api/me', requireAuth, (req, res) => {
+  const user = data.users[req.user.email];
+  res.json({ user: { ...user, passwordHash: undefined, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots: global.conns?.length || 0, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
+});
+
+const normalizePhone = value => String(value || '').replace(/\D/g, '');
+const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() > Date.now());
+app.post('/api/sockets/start', requireAuth, async (req, res) => {
+  try {
+    const { instance = 'free', phone, method = 'qr', ownerPhone, name, currency, prefix } = req.body || {};
+    const user = data.users[req.user.email];
+    const isPremium = premiumActive(user);
+    if (!['free', 'premium'].includes(instance)) return res.status(400).json({ error: 'Instancia inválida.' });
+    if (instance === 'premium' && !isPremium) return res.status(403).json({ error: 'Necesitas un plan Premium activo.' });
+    if (instance === 'free' && method !== 'qr') return res.status(403).json({ error: 'El código de 8 dígitos está reservado para Premium.' });
+    const phoneNumber = normalizePhone(phone);
+    const ownerJid = normalizePhone(ownerPhone);
+    if (phoneNumber.length < 8 || phoneNumber.length > 15) return res.status(400).json({ error: 'Introduce un número internacional válido.' });
+    if (ownerJid && (ownerJid.length < 8 || ownerJid.length > 15)) return res.status(400).json({ error: 'Número de Owner inválido.' });
+    const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
+    const freeCount = owned.filter(s => s.instance === 'free').length;
+    if (instance === 'free' && freeCount >= 3) return res.status(403).json({ error: 'Has alcanzado el límite de 3 sockets gratuitos.' });
+    if (owned.some(s => s.phone === phoneNumber)) return res.status(409).json({ error: 'Ese número ya está registrado en tu cuenta.' });
+    const socketId = crypto.randomUUID();
+    const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid ? ownerJid + '@s.whatsapp.net' : null, instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
+    data.socketRecords ||= {};
+    data.socketRecords[socketId] = record;
+    save();
+    const state = { status: 'starting', qrDataUrl: null, pairingCode: null, error: null };
+    panelSessions.set(socketId, state);
+    const onPairing = async event => {
+      if (event.error) { state.status = 'error'; state.error = event.error; }
+      else if (event.method === 'qr') { state.status = 'waiting_qr'; state.qrDataUrl = await QRCode.toDataURL(event.qr, { width: 320, margin: 2 }); }
+      else { state.status = 'waiting_code'; state.pairingCode = event.code; }
+    };
+    const client = await startSubBot(null, null, '', method === 'code', phoneNumber, '', false, { socketId, ownerEmail: req.user.email, ownerJid: record.ownerJid, tier: instance, config: record.config, onPairing });
+    state.client = client;
+    res.json({ socketId, status: state.status, message: 'Solicitud de vinculación iniciada.' });
+  } catch (error) {
+    console.error('[panel socket start]', error?.stack || error);
+    res.status(500).json({ error: 'No se pudo iniciar la vinculación. Revisa los logs del servidor.' });
+  }
+});
+app.get('/api/sockets/:id/status', requireAuth, (req, res) => {
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
+  const state = panelSessions.get(req.params.id) || {};
+  const client = (global.conns || []).find(c => c.panelSocketId === req.params.id);
+  if (client?.isInit) { record.status = 'online'; state.status = 'online'; record.whatsappJid = client.userId + '@s.whatsapp.net'; }
+  save();
+  res.json({ id: record.id, status: state.status || record.status, qrDataUrl: state.qrDataUrl || null, pairingCode: state.pairingCode || null, error: state.error || null, phone: record.phone, instance: record.instance });
+});
+app.get('/api/sockets', requireAuth, (req, res) => {
+  const sockets = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted').map(s => {
+    const client = (global.conns || []).find(c => c.panelSocketId === s.id);
+    return { ...s, status: client?.isInit ? 'online' : (panelSessions.get(s.id)?.status || s.status), config: undefined };
+  });
+  res.json({ sockets });
+});
+app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
+  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) return res.status(403).json({ error: 'La personalización requiere Socket Premium activo.' });
+  const { name, currency, prefix, banner, ownerPhone } = req.body || {};
+  if (ownerPhone !== undefined) { const owner = normalizePhone(ownerPhone); if (owner.length < 8 || owner.length > 15) return res.status(400).json({ error: 'Número de Owner inválido.' }); record.ownerJid = owner + '@s.whatsapp.net'; }
+  const config = record.config || {};
+  if (name !== undefined) config.name = String(name).slice(0, 40);
+  if (currency !== undefined) config.currency = String(currency).slice(0, 16);
+  if (prefix !== undefined) config.prefix = String(prefix).slice(0, 8);
+  if (banner !== undefined && String(banner).startsWith('/uploads/')) config.banner = String(banner);
+  record.config = config;
+  const client = (global.conns || []).find(c => c.panelSocketId === record.id);
+  if (client?.user?.id) {
+    const jid = client.user.id.split(':')[0] + '@s.whatsapp.net';
+    if (record.ownerJid) db.updateSettings(jid, 'owner', record.ownerJid);
+    for (const [key, value] of Object.entries({ namebot2: config.name, currency: config.currency, prefijo: config.prefix, banner: config.banner })) if (value) db.updateSettings(jid, key, value);
+  }
+  save(); res.json({ ok: true, config });
+});
+app.post('/api/sockets/:id/banner', requireAuth, upload.single('image'), (req, res) => {
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email) { if (req.file) fs.unlinkSync(req.file.path); return res.status(404).json({ error: 'Socket no encontrado.' }); }
+  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) { if (req.file) fs.unlinkSync(req.file.path); return res.status(403).json({ error: 'Solo Premium puede personalizar la imagen.' }); }
+  if (!req.file) return res.status(400).json({ error: 'Sube una imagen PNG, JPG, WEBP o GIF de máximo 5 MB.' });
+  const localUrl = '/uploads/' + req.file.filename;
+  record.config ||= {}; record.config.banner = localUrl; save();
+  res.json({ ok: true, url: localUrl, absoluteUrl: publicBaseUrl(req) + localUrl });
+});
+
+/* legacy socket listing replaced by account-scoped panel records */
+app.get('/api/sockets-legacy', requireAuth, (req, res) => {
+  const sockets = (global.conns || []).map(c => ({ id: c.userId || c.user?.id || 'unknown', status: c.isInit ? 'online' : 'connecting', premium: Boolean(data.users[req.user.email]?.plan === 'premium') }));
+  res.json({ sockets });
+});
+app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => { data = readDB(); return res.json({ users: Object.values(data.users).map(u => ({ email: u.email, name: u.name, plan: u.plan, tokens: u.tokens || 0, lastLogin: u.lastLogin })), tokens: Object.values(data.tokens).map(t => ({ code: t.code, status: t.usedBy ? 'used' : 'available', usedBy: t.usedBy || null, createdAt: t.createdAt })), payments: data.payments, paypal: { mode: data.settings.paypalMode, clientId: data.settings.paypalClientId, clientSecretConfigured: Boolean(data.settings.paypalClientSecret), currency: data.settings.currency, prices: data.settings.prices } }); });
+app.put('/api/admin/paypal', requireAuth, requireAdmin, (req, res) => {
+  const { mode, clientId, clientSecret, currency, prices } = req.body || {};
+  if (!['sandbox', 'live'].includes(mode)) return res.status(400).json({ error: 'Modo PayPal inválido.' });
+  if (clientId !== undefined) data.settings.paypalClientId = String(clientId).trim();
+  if (clientSecret) data.settings.paypalClientSecret = String(clientSecret).trim();
+  data.settings.paypalMode = mode;
+  if (currency) data.settings.currency = String(currency).toUpperCase().slice(0, 3);
+  if (prices && typeof prices === 'object') for (const k of ['month', 'twoMonths', 'year']) if (prices[k] !== undefined && Number(prices[k]) > 0) data.settings.prices[k] = String(Number(prices[k]).toFixed(2));
+  save(); res.json({ ok: true, clientSecretConfigured: Boolean(data.settings.paypalClientSecret) });
+});
+app.post('/api/admin/tokens', requireAuth, requireAdmin, (req, res) => {
+  const count = Math.min(50, Math.max(1, Number(req.body?.count) || 1));
+  const durationDays = Math.min(3650, Math.max(1, Number(req.body?.durationDays) || 30));
+  const generated = [];
+  for (let i = 0; i < count; i++) {
+    const code = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    data.tokens[code] = { code, durationDays, createdAt: new Date().toISOString(), createdBy: req.user.email, usedBy: null };
+    generated.push(code);
+  }
+  save(); res.json({ tokens: generated });
+});
+app.post('/api/tokens/redeem', requireAuth, (req, res) => {
+  data = readDB();
+  const code = String(req.body?.token || '').trim().toUpperCase();
+  const token = data.tokens[code];
+  if (!token || token.usedBy) return res.status(400).json({ error: 'Token inválido o ya utilizado.' });
+  token.usedBy = req.user.email; token.usedAt = new Date().toISOString();
+  const user = data.users[req.user.email]; user.plan = 'premium'; user.premiumUntil = new Date(Date.now() + token.durationDays * 86400000).toISOString();
+  save(); res.json({ ok: true, plan: user.plan, premiumUntil: user.premiumUntil });
+});
+
+async function paypalAccessToken() {
+  const { paypalMode, paypalClientId, paypalClientSecret } = data.settings;
+  if (!paypalClientId || !paypalClientSecret) throw new Error('El administrador debe configurar las credenciales de PayPal.');
+  const origin = paypalMode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+  const auth = Buffer.from(paypalClientId + ':' + paypalClientSecret).toString('base64');
+  const response = await fetch(origin + '/v1/oauth2/token', { method: 'POST', headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials' });
+  const result = await response.json();
+  if (!response.ok || !result.access_token) throw new Error('No se pudo autenticar con PayPal.');
+  return { token: result.access_token, origin };
+}
+app.post('/api/paypal/create-order', requireAuth, async (req, res) => {
+  try {
+    data = readDB();
+    const plan = String(req.body?.plan || '');
+    const plans = { month: 30, twoMonths: 60, year: 365 };
+    const amount = data.settings.prices?.[plan];
+    if (!plans[plan] || !amount || Number(amount) <= 0) return res.status(400).json({ error: 'Plan inválido.' });
+    const BASE_URL = publicBaseUrl(req);
+    if (!BASE_URL.startsWith('https://')) return res.status(503).json({ error: 'Configura un dominio público HTTPS en Administración o en el hosting.' });
+    const { token, origin } = await paypalAccessToken();
+    const response = await fetch(origin + '/v2/checkout/orders', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ intent: 'CAPTURE', purchase_units: [{ reference_id: plan, custom_id: req.user.email, description: 'Nekora Premium - ' + plan, amount: { currency_code: data.settings.currency || 'USD', value: Number(amount).toFixed(2) } }], application_context: { brand_name: 'Nekora', user_action: 'PAY_NOW', return_url: BASE_URL + '/home?paypal_plan=' + encodeURIComponent(plan), cancel_url: BASE_URL + '/home?paypal_cancel=1' } }) });
+    const order = await response.json();
+    if (!response.ok || !order.id) return res.status(502).json({ error: 'PayPal no pudo crear la orden.' });
+    data.payments ||= [];
+    data.payments.push({ orderId: order.id, email: req.user.email, plan, amount: Number(amount).toFixed(2), currency: data.settings.currency || 'USD', status: 'created', createdAt: new Date().toISOString() });
+    save();
+    const approval = order.links?.find(link => link.rel === 'approve')?.href;
+    if (!approval) return res.status(502).json({ error: 'PayPal no devolvió el enlace de aprobación.' });
+    res.json({ orderId: order.id, approvalUrl: approval });
+  } catch (error) { console.error('[PayPal create]', error.message); res.status(502).json({ error: error.message || 'No se pudo iniciar el pago.' }); }
+});
+app.post('/api/paypal/capture-order', requireAuth, async (req, res) => {
+  try {
+    data = readDB();
+    const orderId = String(req.body?.orderId || '').trim();
+    const plan = String(req.body?.plan || '');
+    const payment = (data.payments || []).find(item => item.orderId === orderId && item.email === req.user.email && item.plan === plan);
+    const durations = { month: 30, twoMonths: 60, year: 365 };
+    if (!payment || !durations[plan]) return res.status(404).json({ error: 'Orden de PayPal no encontrada para esta cuenta.' });
+    if (payment.status === 'completed') return res.json({ ok: true, premiumUntil: data.users[req.user.email]?.premiumUntil });
+    const { token, origin } = await paypalAccessToken();
+    const response = await fetch(origin + '/v2/checkout/orders/' + encodeURIComponent(orderId) + '/capture', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' });
+    const result = await response.json();
+    const unit = result.purchase_units?.[0];
+    const capture = unit?.payments?.captures?.[0];
+    if (!response.ok || result.status !== 'COMPLETED' || unit?.custom_id !== req.user.email || capture?.status !== 'COMPLETED' || capture?.amount?.currency_code !== payment.currency || Number(capture?.amount?.value) !== Number(payment.amount)) return res.status(402).json({ error: 'PayPal no confirmó un pago válido.' });
+    const user = data.users[req.user.email];
+    const previous = Date.parse(user.premiumUntil || '') || 0;
+    const until = Math.max(Date.now(), previous) + durations[plan] * 86400000;
+    user.plan = 'premium'; user.premiumUntil = new Date(until).toISOString();
+    payment.status = 'completed'; payment.captureId = capture.id; payment.paidAt = new Date().toISOString();
+    save();
+    res.json({ ok: true, premiumUntil: user.premiumUntil });
+  } catch (error) { console.error('[PayPal capture]', error.message); res.status(502).json({ error: error.message || 'No se pudo confirmar el pago.' }); }
+});
+
+app.get('/api/admin/config-status', requireAuth, requireAdmin, (req, res) => res.json({
+  googleConfigured: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
+  sessionSecretConfigured: Boolean(SESSION_SECRET),
+  paypalConfigured: Boolean(data.settings.paypalClientId && data.settings.paypalClientSecret),
+  publicBaseUrl: data.settings.publicBaseUrl || '',
+  detectedBaseUrl: publicBaseUrl(req),
+  listenHost: HOST,
+  listenPort: PORT,
+  portSource: process.env.PORT ? 'PORT asignado por el hosting' : 'PORT predeterminado'
+}));
+app.put('/api/admin/server', requireAuth, requireAdmin, (req, res) => {
+  const url = String(req.body?.publicBaseUrl || '').trim().replace(/\/$/, '');
+  if (url && (!/^https:\/\//i.test(url) || url.length > 255 || /[\s<>]/.test(url))) return res.status(400).json({ error: 'Introduce el dominio público completo con HTTPS, sin rutas ni espacios.' });
+  data.settings.publicBaseUrl = url;
+  save();
+  res.json({ ok: true, publicBaseUrl: url, detectedBaseUrl: url || '' , listenPort: PORT, note: 'El puerto de escucha lo asigna el proveedor mediante PORT; cambia ese valor en el hosting y reinicia el servicio.' });
+});
+app.get('*', (_req, res) => res.sendFile(path.resolve('panel/public/index.html')));
+app.listen(PORT, HOST, () => console.log('[PANEL] Nekora disponible en http://' + HOST + ':' + PORT));
