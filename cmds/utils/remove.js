@@ -1,4 +1,5 @@
 import db from "#db"
+import { saveLocal } from '#localupload'
 import axios from 'axios'
 import FormData from 'form-data'
 
@@ -10,20 +11,7 @@ function generateUniqueFilename(mime) {
 }
 
 async function uploadToUguu(buffer, mime) {
-  const form = new FormData()
-  form.append('files[]', buffer, generateUniqueFilename(mime))
-
-  const res = await axios.post("https://uguu.se/upload.php", form, {
-    headers: form.getHeaders(),
-    maxContentLength: Infinity,
-    maxBodyLength: Infinity,
-    timeout: 30000
-  })
-
-  const data = res.data
-  const url = data?.files?.[0]?.url
-  if (!url) throw new Error("Respuesta inválida de Uguu: " + JSON.stringify(data))
-  return url
+  return saveLocal(buffer, mime, { prefix: 'rembg', ttlMs: 3600000 })
 }
 
 async function removeBgFromUrl(url) {

@@ -1,4 +1,5 @@
 import db from "#db"
+import { saveLocal } from '#localupload'
 import fetch from 'node-fetch';
 import FormData from 'form-data';
 
@@ -37,17 +38,7 @@ export default {
 };
 
 async function uploadToUguu(buffer) {
-  const body = new FormData()
-  body.append('files[]', buffer, 'image.jpg')
-
-  const res = await fetch('https://uguu.se/upload.php', {
-    method: 'POST',
-    body,
-    headers: body.getHeaders(),
-  })
-
-  const json = await res.json()
-  return json.files?.[0]?.url
+  return saveLocal(buffer, 'image/jpeg', { prefix: 'hd', ttlMs: 3600000 })
 }
 
 async function getEnhancedBuffer(url) {

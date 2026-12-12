@@ -15,7 +15,8 @@
     "#cmdsloader": "./lib/system/cmdsloader.js",
     "#subs": "./cmds/socket/subbot.js",
     "#events": "./cmds/events.js",
-    "#panel": "./panel/server.js"
+    "#panel": "./panel/server.js",
+    "#localupload": "./lib/local-upload.js"
   },
   "keywords": [
     "whatsapp",

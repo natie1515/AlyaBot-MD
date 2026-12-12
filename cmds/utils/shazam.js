@@ -1,4 +1,5 @@
 import db from "#db"
+import { saveLocal } from '#localupload'
 import fetch from 'node-fetch'
 import FormData from 'form-data'
 
@@ -83,27 +84,5 @@ ${links}`
 }
 
 async function uploadToUguu(buffer, mime) {
-  try {
-    const ext = mime.includes('video')
-      ? 'mp4'
-      : mime.includes('audio')
-      ? 'mp3'
-      : 'bin'
-
-    const body = new FormData()
-    body.append('files[]', buffer, `file.${ext}`)
-
-    const res = await fetch('https://uguu.se/upload.php', {
-      method: 'POST',
-      body,
-      headers: body.getHeaders()
-    })
-
-    const json = await res.json()
-    return json.files?.[0]?.url || null
-
-  } catch (e) {
-    console.error(e)
-    return null
-  }
+  return saveLocal(buffer, mime, { prefix: 'shazam', ttlMs: 3600000 })
 }

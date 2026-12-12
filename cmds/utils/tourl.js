@@ -1,4 +1,5 @@
 import db from "#db"
+import { saveLocal } from '#localupload'
 import axios from "axios"
 import FormData from "form-data"
 
@@ -17,19 +18,7 @@ function generateUniqueFilename(mime) {
 }
 
 async function uploadUguu(buffer, mime) {
-  const form = new FormData()
-  form.append("files[]", buffer, generateUniqueFilename(mime))
-
-  const res = await axios.post("https://uguu.se/upload.php", form, {
-    headers: form.getHeaders(),
-    maxContentLength: Infinity,
-    maxBodyLength: Infinity
-  })
-
-  const data = res.data
-  const url = data?.files?.[0]?.url
-  if (!url) throw new Error("Respuesta inválida de Uguu: " + JSON.stringify(data))
-  return url
+  return saveLocal(buffer, mime, { prefix: 'tourl', ttlMs: 0 })
 }
 
 export default {
@@ -53,7 +42,7 @@ export default {
       const link = await uploadUguu(media, mime)
       const userName = msg.pushName || "Usuario"
 
-      const upload = `𖹭 ❀ *Upload To UGUU*\n\n` +
+      const upload = `𖹭 ❀ *Upload Local*\n\n` +
         `ׅ  ׄ  ✿   ׅ り *Link ›* ${link}\n` +
         `ׅ  ׄ  ✿   ׅ り *Peso ›* ${formatBytes(media.length)}\n` +
         `ׅ  ׄ  ✿   ׅ り *Tipo ›* ${mime.split("/")[1]?.toUpperCase() || "UNKNOWN"}\n` +
