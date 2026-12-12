@@ -312,6 +312,17 @@ async function run({ msg, sock, text = '', usedPrefix = '.', command = 'audiosti
     const webp = await addExif(raw, pack, author);
     const animated = visualInfo.kind === 'video' || isAnimatedWebp(webp);
 
+    if (visualInfo.kind !== 'video' && (ownAudio || quotedAudio)) {
+      const audioNode = ownAudio ? msg : msg.quoted;
+      const audioInfo = ownAudio ? own : quoted;
+      const audioBuffer = await downloadBuffer(audioNode, audioInfo, sock);
+      if (!audioBuffer?.length) throw new Error('No pude descargar el audio seleccionado.');
+      const audioExt = /ogg|opus/i.test(audioInfo.mime) ? 'ogg' : /m4a|aac|mp4/i.test(audioInfo.mime) ? 'm4a' : 'mp3';
+      const audio = await makeOpus(audioBuffer, audioExt, sock, audioInfo.seconds);
+      await sendAudioSticker(sock, msg.chat, webp, animated, audio);
+      return send('✅ Audio Sticker creado.');
+    }
+
     if (visualInfo.kind === 'video') {
       const audio = await makeOpus(buffer, 'mp4', sock, visualInfo.seconds);
       await sendAudioSticker(sock, msg.chat, webp, true, audio);
