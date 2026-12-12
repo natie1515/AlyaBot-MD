@@ -240,13 +240,32 @@ try {
     await db.updateChatUser(msg.chat, msg.sender, 'stats', userStats.stats)
   }
 
-  const premiumCommands = new Set(['setbotname','setname','setbanner','setmenubanner','setbotcurrency','setbotlink','setlink','setbotowner','setbotprefix','setimage','setpfp','setusername','setstatus','setgpbanner','setgpdesc','setwelcome','setbye','setstickermeta','setmeta','setstickerpackdesc','setpackdesc','packdesc','setstickerpackname','setpackname','packname','setpackprivate','setpackpriv','packprivate','setpackpublic','setpackpub','packpublic']);
-  if (premiumCommands.has(command) && !isOwner) {
-    const premiumUser = await db.getUser(sender);
+  const premiumCommands = new Set([
+    'setbotname','setname','setbanner','setmenubanner','setbotcurrency','setlink','setbotlink',
+    'setbotowner','setbotprefix','setimage','setpfp','setusername','setstatus','setgpbanner',
+    'setgpdesc','setwelcome','setbye','setstickermeta','setmeta','setstickerpackdesc',
+    'setpackdesc','packdesc','setstickerpackname','setpackname','packname','setpackprivate',
+    'setpackpriv','packprivate','setpackpublic','setpackpub','packpublic'
+  ]);
+  // OguriCap downloads: only YouTube audio (play and aliases) stays free.
+  const premiumDownloadCommands = new Set([
+    'play2','mp4','playvideo','ytvideo','ytmp4',
+    'facebook','fb','mediafire','mf','pinterest','pin',
+    'reel','ig','instagram','tiktok','tt','twitter','x',
+    'ytsearch','search','imagen','img','aptoide','apk','apkdl',
+    'wagrupos','gruposwa'
+  ]);
+  if ((premiumCommands.has(command) || premiumDownloadCommands.has(command)) && !isOwner) {
+    const premiumUser = await db.getUser(sock.panelOwnerJid || (isBotOwner ? sender : sender));
     const premiumExpiry = Number(premiumUser?.premiumUntil || 0);
     const activePremium = premiumUser?.plan === 'premium' && premiumExpiry + 24 * 60 * 60 * 1000 > Date.now();
-    const socketOwnerPremium = isBotOwner && sock.panelTier === 'premium';
-    if (!activePremium && !socketOwnerPremium) return msg.reply('✦ Este comando es exclusivo de *Nekora Premium*.\nActiva Premium desde el panel o consulta al administrador.');
+    const socketOwnerPremium = sock.panelTier === 'premium';
+    if (!activePremium && !socketOwnerPremium) {
+      const isDownload = premiumDownloadCommands.has(command);
+      return msg.reply(isDownload
+        ? '✦ Este descargador es exclusivo de *Nekora Premium*.\nEl comando *play* sigue siendo gratuito. Activa Premium desde el panel.'
+        : '✦ Este comando es exclusivo de *Nekora Premium*.\nActiva Premium desde el panel o consulta al administrador.');
+    }
   }
 
   await cmdData.run({ msg, sock, args, command, usedPrefix, text, groupMetadata, participants, isAdmins, isBotAdmins, isOwner, __dirname: global.plugins[cmdData.pluginKey]?.dirname });
