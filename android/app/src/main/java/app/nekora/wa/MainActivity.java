@@ -2,41 +2,26 @@ package app.nekora.wa;
 
 import android.app.Activity;
 import android.os.Bundle;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
-import android.webkit.ValueCallback;
 import android.content.SharedPreferences;
 import android.text.InputType;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Button;
 import android.graphics.Color;
 import android.view.Gravity;
-import android.view.ViewGroup;
 import android.widget.Toast;
-import android.content.Intent;
 import android.net.Uri;
+import androidx.browser.customtabs.CustomTabsIntent;
 
 public class MainActivity extends Activity {
-    private WebView web;
     private SharedPreferences prefs;
-    private static final int MENU_CHANGE_SERVER = 1;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("nekora", MODE_PRIVATE);
-        openSavedOrSetup();
-    }
-
-    private void openSavedOrSetup() {
-        String url = prefs.getString("server", "");
-        if (url.isEmpty()) { showSetup(); return; }
-        showWeb(url);
+        String saved = prefs.getString("server", "");
+        if (saved.isEmpty()) showSetup(); else openPanel(saved);
     }
 
     private void showSetup() {
@@ -51,7 +36,7 @@ public class MainActivity extends Activity {
         title.setTextSize(34);
         title.setGravity(Gravity.CENTER);
         TextView info = new TextView(this);
-        info.setText("Conecta la aplicación con el dominio HTTPS de tu hosting.");
+        info.setText("Introduce el dominio HTTPS que te asignó tu hosting. La APK abre el mismo panel web, con inicio de sesión Google y todas sus funciones.");
         info.setTextColor(Color.LTGRAY);
         info.setTextSize(16);
         info.setPadding(0, 20, 0, 20);
@@ -71,7 +56,7 @@ public class MainActivity extends Activity {
                 return;
             }
             prefs.edit().putString("server", url).apply();
-            showWeb(url);
+            openPanel(url);
         });
         root.addView(title, new LinearLayout.LayoutParams(-1, -2));
         root.addView(info, new LinearLayout.LayoutParams(-1, -2));
@@ -80,36 +65,21 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
-    private void showWeb(String url) {
-        web = new WebView(this);
-        WebSettings settings = web.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(true);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, String target) {
-                if (target.startsWith("https://") || target.startsWith("http://localhost")) return false;
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(target))); } catch (Exception ignored) {}
-                return true;
-            }
-        });
-        web.setWebChromeClient(new WebChromeClient());
-        setContentView(web);
-        web.loadUrl(url);
+    private void openPanel(String url) {
+        try {
+            CustomTabsIntent tabs = new CustomTabsIntent.Builder()
+                .setToolbarColor(Color.rgb(9, 8, 13))
+                .setShowTitle(true)
+                .build();
+            tabs.launchUrl(this, Uri.parse(url));
+            finish();
+        } catch (Exception e) {
+            Toast.makeText(this, "No se pudo abrir el panel. Comprueba el dominio.", Toast.LENGTH_LONG).show();
+            showSetup();
+        }
     }
 
-    @Override public boolean onCreateOptionsMenu(Menu menu) {
-        menu.add(0, MENU_CHANGE_SERVER, 0, "Cambiar servidor");
-        return true;
-    }
-    @Override public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == MENU_CHANGE_SERVER) { showSetup(); return true; }
-        return super.onOptionsItemSelected(item);
-    }
     @Override public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed();
+        showSetup();
     }
 }
