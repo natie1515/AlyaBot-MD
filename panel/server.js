@@ -15,8 +15,17 @@ const ADMIN_EMAIL = (process.env.PANEL_ADMIN_EMAIL || 'danivelasco745@gmail.com'
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
 const SESSION_SECRET = process.env.SESSION_SECRET;
-const BASE_URL = (process.env.PANEL_BASE_URL || '').replace(/\/$/, '');
-const oauth = GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET ? new OAuth2Client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, BASE_URL ? BASE_URL + '/auth/google/callback' : undefined) : null;
+const ENV_BASE_URL = (process.env.PANEL_BASE_URL || '').replace(/\/$/, '');
+const publicBaseUrl = req => {
+  const configured = String(data.settings?.publicBaseUrl || ENV_BASE_URL || '').trim().replace(/\/$/, '');
+  if (configured) return configured;
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  return host ? proto + '://' + host : '';
+};
+const createOAuth = redirectUrl => GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET
+  ? new OAuth2Client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, redirectUrl + '/auth/google/callback')
+  : null;
 const DATA_DIR = path.resolve('data');
 const DB_FILE = path.join(DATA_DIR, 'panel-data.json');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -30,6 +39,15 @@ const readDB = () => {
   catch { return { users: {}, tokens: {}, payments: [], socketRecords: {}, settings: { paypalMode: process.env.PAYPAL_MODE || 'sandbox', paypalClientId: process.env.PAYPAL_CLIENT_ID || '', paypalClientSecret: process.env.PAYPAL_CLIENT_SECRET || '', currency: process.env.PAYPAL_CURRENCY || 'USD', prices: { month: '2.55', twoMonths: '4.80', year: '27.38' } } }; }
 };
 let data = readDB();
+data.settings ||= {};
+Object.assign(data.settings, {
+  paypalMode: data.settings.paypalMode || process.env.PAYPAL_MODE || 'sandbox',
+  paypalClientId: data.settings.paypalClientId || process.env.PAYPAL_CLIENT_ID || '',
+  paypalClientSecret: data.settings.paypalClientSecret || process.env.PAYPAL_CLIENT_SECRET || '',
+  currency: data.settings.currency || process.env.PAYPAL_CURRENCY || 'USD',
+  prices: { month: '2.55', twoMonths: '4.80', year: '27.38', ...(data.settings.prices || {}) },
+  publicBaseUrl: data.settings.publicBaseUrl || ''
+});
 const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(tmp, DB_FILE); };
 const b64 = v => Buffer.from(JSON.stringify(v)).toString('base64url');
 const sign = v => crypto.createHmac('sha256', SESSION_SECRET || 'missing-session-secret').update(v).digest('base64url');
@@ -47,7 +65,7 @@ const getSession = req => {
 const requireAuth = (req, res, next) => { req.user = getSession(req); if (!req.user) return res.status(401).json({ error: 'Inicia sesión con Google.' }); next(); };
 const requireAdmin = (req, res, next) => { if (req.user?.email?.toLowerCase() !== ADMIN_EMAIL) return res.status(403).json({ error: 'Acceso exclusivo de administración.' }); next(); };
 
-app.use(express.json({ limit: '32kb' }));
+app.set('trust proxy', 1);\napp.use(express.json({ limit: '32kb' }));
 app.use(express.static(path.resolve('panel/public')));
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'Nekora Panel', port: PORT }));
 app.get('/auth/google', (_req, res) => {
@@ -223,7 +241,7 @@ app.post('/api/paypal/create-order', requireAuth, async (req, res) => {
     const plans = { month: 30, twoMonths: 60, year: 365 };
     const amount = data.settings.prices?.[plan];
     if (!plans[plan] || !amount || Number(amount) <= 0) return res.status(400).json({ error: 'Plan inválido.' });
-    if (!BASE_URL.startsWith('https://')) return res.status(503).json({ error: 'Configura PANEL_BASE_URL con HTTPS para activar PayPal.' });
+    const BASE_URL = publicBaseUrl(req);\n    if (!BASE_URL.startsWith('https://')) return res.status(503).json({ error: 'Configura un dominio público HTTPS en Administración o en el hosting.' });
     const { token, origin } = await paypalAccessToken();
     const response = await fetch(origin + '/v2/checkout/orders', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ intent: 'CAPTURE', purchase_units: [{ reference_id: plan, custom_id: req.user.email, description: 'Nekora Premium - ' + plan, amount: { currency_code: data.settings.currency || 'USD', value: Number(amount).toFixed(2) } }], application_context: { brand_name: 'Nekora', user_action: 'PAY_NOW', return_url: BASE_URL + '/home?paypal_plan=' + encodeURIComponent(plan), cancel_url: BASE_URL + '/home?paypal_cancel=1' } }) });
     const order = await response.json();
@@ -261,6 +279,22 @@ app.post('/api/paypal/capture-order', requireAuth, async (req, res) => {
   } catch (error) { console.error('[PayPal capture]', error.message); res.status(502).json({ error: error.message || 'No se pudo confirmar el pago.' }); }
 });
 
-app.get('/api/admin/config-status', requireAuth, requireAdmin, (_req, res) => res.json({ googleConfigured: Boolean(oauth), sessionSecretConfigured: Boolean(SESSION_SECRET), paypalConfigured: Boolean(data.settings.paypalClientId && data.settings.paypalClientSecret), baseUrlConfigured: Boolean(BASE_URL) }));
+app.get('/api/admin/config-status', requireAuth, requireAdmin, (req, res) => res.json({
+  googleConfigured: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
+  sessionSecretConfigured: Boolean(SESSION_SECRET),
+  paypalConfigured: Boolean(data.settings.paypalClientId && data.settings.paypalClientSecret),
+  publicBaseUrl: data.settings.publicBaseUrl || '',
+  detectedBaseUrl: publicBaseUrl(req),
+  listenHost: HOST,
+  listenPort: PORT,
+  portSource: process.env.PORT ? 'PORT asignado por el hosting' : 'PORT predeterminado'
+}));
+app.put('/api/admin/server', requireAuth, requireAdmin, (req, res) => {
+  const url = String(req.body?.publicBaseUrl || '').trim().replace(/\/$/, '');
+  if (url && (!/^https:\/\//i.test(url) || url.length > 255 || /[\s<>]/.test(url))) return res.status(400).json({ error: 'Introduce el dominio público completo con HTTPS, sin rutas ni espacios.' });
+  data.settings.publicBaseUrl = url;
+  save();
+  res.json({ ok: true, publicBaseUrl: url, detectedBaseUrl: url || '' , listenPort: PORT, note: 'El puerto de escucha lo asigna el proveedor mediante PORT; cambia ese valor en el hosting y reinicia el servicio.' });
+});
 app.get('*', (_req, res) => res.sendFile(path.resolve('panel/public/index.html')));
 app.listen(PORT, HOST, () => console.log('[PANEL] Nekora disponible en http://' + HOST + ':' + PORT));
