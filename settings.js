@@ -15,23 +15,13 @@ global.api = {
 global.publicUrl = process.env.PANEL_BASE_URL || 'https://senkosan.skyultraplus.online'
 global.panelPort = Number(process.env.PORT || process.env.SERVER_PORT || 25747)
 
+// API de descargas: https://api.mitzuki.xyz  (TikTok, YouTube, Instagram, Facebook, Twitter, MediaFire, Pinterest, Spotify...)
+// Pon tu apikey aquí (o en la variable de entorno MITZUKI_API_KEY).
 global.APIs = {
-  // MelodyApi desactivada (caída, error 502). Con url vacía los descargadores la omiten.
-  MelodyApi: { url: '', key: null },
-  yupra: { url: 'https://api.yupra.my.id', key: null },
-  delirius: { url: 'https://api.delirius.store', key: null },
-  siputzx: { url: 'https://api.siputzx.my.id', key: null }
-}
-global.APIs.melodia = global.APIs.MelodyApi
-global.APIs.MelodiaApi = global.APIs.MelodyApi
-
-global.downloadProgress = {
-  enabled: true,
-  style: 'blocks',
-  width: 16,
-  updateMs: 2200,
-  minBytes: 512 * 1024,
-  maxRawBytes: 120 * 1024 * 1024
+  mitzuki: {
+    url: 'https://api.mitzuki.xyz',
+    key: process.env.MITZUKI_API_KEY || ''
+  }
 }
 
 global.msgglobal = '《✧》 Se encontró un error en este comando, intenta mas tarde.\n> ✿ Si el error persiste, reportalo con el comando *#report*.'

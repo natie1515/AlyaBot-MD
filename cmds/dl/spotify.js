@@ -1,98 +1,34 @@
 import { legacy } from '../../lib/legacy-plugin.js'
-import axios from 'axios'
-import fetch from 'node-fetch'
+import yts from 'yt-search'
+import { mitzuki, firstMedia, pickText, errorText } from '../../lib/mitzuki.js'
 
 const handler = async (m, { conn, text, usedPrefix }) => {
-if (!text) return m.reply("❀ Por favor, proporciona el nombre de una canción o artista.")
-try {
-await m.react('🕒')
-
- // MelodiaAPI first for Spotify URLs
+  if (!text) return conn.reply(m.chat, '❀ Por favor, proporciona el nombre de una canción o enlace de Spotify.', m)
   try {
-    const isSpotifyUrl = /^https?:\/\//i.test(text) && /spotify\.com\//i.test(text)
-     if (isSpotifyUrl) {
-      const mel = {} /* MelodyApi eliminada (caída) */
-      const response = await axios.get(`${mel.url}/download/spotify`, { params: { url: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 30_000 })
-      const dl = response.data?.result
-      if (dl) {
-       try {
-       await conn.sendMessage(m.chat, { audio: { url: dl }, fileName: `spotify.mp3`, mimetype: 'audio/mpeg' }, { quoted: m })
-       await m.react('✔️')
-       return
-      } catch (e) {
-       // If the host blocks us, continue to other APIs.
-      }
-     }
+    await m.react('🕒')
+    let title, audio, link = text
+    if (/spotify\.com\//i.test(text)) {
+      const json = await mitzuki('spotify', { url: text })
+      audio = firstMedia(json, { wants: /download|audio|mp3|url/i })
+      title = pickText(json, ['title', 'name']) || 'spotify'
+    } else {
+      // Búsqueda por nombre: se busca en YouTube y se descarga el audio.
+      const video = (await yts(text)).videos?.[0]
+      if (!video) throw new Error('No se encontró la canción.')
+      const json = await mitzuki('youtube', { url: video.url, type: 'audio' })
+      audio = firstMedia(json, { wants: /mp3|audio|download|url/i })
+      title = video.title
+      link = video.url
     }
-   } catch {}
-
- // MelodiaAPI first for search queries (fallback to YouTube audio)
-  try {
-    const isSpotifyUrl = /^https?:\/\//i.test(text) && /spotify\.com\//i.test(text)
-     if (!isSpotifyUrl) {
-     const mel = {} /* MelodyApi eliminada (caída) */
-     const response = await axios.get(`${mel.url}/download/playspotify`, { params: { q: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 35_000 })
-     const out = response.data?.result
-     const direct = out?.url
-     if (typeof direct === 'string' && direct) {
-     try {
-      if (out?.title) {
-       const bannerBuffer = out?.thumbnail ? await (await fetch(out.thumbnail)).arrayBuffer().then(b => Buffer.from(b)).catch(() => null) : null
-       await conn.sendMessage(m.chat, {
-        text: `「✦」Descargando *<${out.title}>*`,
-        contextInfo: { externalAdReply: { title: '✧ s⍴᥆𝗍і𝖿ᥡ • mᥙsіᥴ ✧', body: dev, mediaType: 1, thumbnail: bannerBuffer, renderLargerThumbnail: true } }
-       }, { quoted: m }).catch(() => {})
-      }
-      await conn.sendMessage(m.chat, { audio: { url: direct }, fileName: `${out?.title || 'play'}.mp3`, mimetype: 'audio/mpeg' }, { quoted: m })
-      await m.react('✔️')
-      return
-     } catch (e) {
-      // fall back to other APIs
-     }
-    }
-    }
-   } catch {}
-
-// Respaldo: Delirius (adonix murió). Buscar el track y descargarlo.
-const isUrl = /^https?:\/\//i.test(text) && /spotify\.com\//i.test(text)
-let trackUrl = text
-let s = {}
-if (!isUrl) {
-const search = await axios.get(`${global.APIs.delirius.url}/search/spotify?q=${encodeURIComponent(text)}&limit=1`)
-const first = search.data?.data?.[0]
-if (!first?.url) throw new Error("No se encontró la canción.")
-trackUrl = first.url
-s = first
+    if (!audio) throw new Error('No se pudo descargar la canción.')
+    await conn.sendMessage(m.chat, { text: `「✦」Descargando *<${title}>*\n\n🜸 Enlace » ${link}` }, { quoted: m })
+    await conn.sendMessage(m.chat, { audio: { url: audio }, fileName: `${title}.mp3`, mimetype: 'audio/mpeg' }, { quoted: m })
+    await m.react('✔️')
+  } catch (e) {
+    await m.react('✖️')
+    await conn.reply(m.chat, errorText(e, usedPrefix), m)
+  }
 }
-const res = await axios.get(`${global.APIs.delirius.url}/download/spotifydl?url=${encodeURIComponent(trackUrl)}`)
-const d = res.data?.data
-if (!res.data?.status || !d?.download) throw new Error("No se pudo descargar la canción.")
-const data = { title: d.title || s.title || "Desconocido", artist: d.author || s.artist || "Desconocido", duration: s.duration || "Desconocido", image: d.image || null, download: d.download, url: trackUrl }
-const caption = `「✦」Descargando *<${data.title}>*\n\nꕥ Autor » *${data.artist}*\nⴵ Duración » *${data.duration}*\n🜸 Enlace » ${data.url}`
-const bannerBuffer = data.image ? await (await fetch(data.image)).arrayBuffer().then(b => Buffer.from(b)) : null
-await conn.sendMessage(m.chat, {
-text: caption,
-contextInfo: {
-externalAdReply: {
-title: '✧ s⍴᥆𝗍і𝖿ᥡ • mᥙsіᥴ ✧',
-body: dev,
-mediaType: 1,
-mediaUrl: data.url,
-sourceUrl: data.url,
-thumbnail: bannerBuffer,
-showAdAttribution: false,
-containsAutoReply: true,
-renderLargerThumbnail: true
-}}}, { quoted: m })
-await conn.sendMessage(m.chat, { audio: { url: data.download }, fileName: `${data.title}.mp3`, mimetype: 'audio/mpeg' }, { quoted: m })
-await m.react('✔️')
-} catch (err) {
-await m.react('✖️')
-m.reply(`⚠︎ Se ha producido un problema.\n> Usa *${usedPrefix}report* para informarlo.\n\n${err.message}`)
-}}
 
-handler.help = ["spotify"]
-handler.tags = ["download"]
-handler.command = ["spotify", "splay"]
-
+handler.command = ['spotify', 'splay', 'sp']
 export default legacy(handler)

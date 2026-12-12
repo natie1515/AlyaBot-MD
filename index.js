@@ -288,6 +288,7 @@ export async function startBot() {
 (async () => {
   await initDB();
   await cmdsLoader();
+  if (!global.APIs?.mitzuki?.key) console.log(chalk.yellow('[ ✿ ] Mitzuki API: falta la apikey (settings.js → global.APIs.mitzuki.key). Los descargadores no funcionarán.'));
   loadBots();
   await startBot();
 })();
