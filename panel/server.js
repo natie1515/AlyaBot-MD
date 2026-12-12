@@ -242,7 +242,7 @@ app.get('/api/sockets-legacy', requireAuth, (req, res) => {
   const sockets = (global.conns || []).map(c => ({ id: c.userId || c.user?.id || 'unknown', status: c.isInit ? 'online' : 'connecting', premium: Boolean(data.users[req.user.email]?.plan === 'premium') }));
   res.json({ sockets });
 });
-app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => { data = readDB(); return res.json({ users: Object.values(data.users).map(u => ({ email: u.email, name: u.name, plan: u.plan, tokens: u.tokens || 0, lastLogin: u.lastLogin })), tokens: Object.values(data.tokens).map(t => ({ code: t.code, status: t.usedBy ? 'used' : 'available', usedBy: t.usedBy || null, createdAt: t.createdAt })), payments: data.payments, paypal: { mode: data.settings.paypalMode, clientId: data.settings.paypalClientId, clientSecretConfigured: Boolean(data.settings.paypalClientSecret), currency: data.settings.currency, prices: data.settings.prices } }); });
+app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => { data = readDB(); return res.json({ users: Object.values(data.users).map(u => ({ email: u.email, name: u.name, plan: u.plan, tokens: u.tokens || 0, lastLogin: u.lastLogin })), tokens: Object.values(data.tokens).map(t => ({ code: t.code, status: t.usedBy ? 'used' : 'available', usedBy: t.usedBy || null, durationDays: t.durationDays || 30, createdAt: t.createdAt })), payments: data.payments, paypal: { mode: data.settings.paypalMode, clientId: data.settings.paypalClientId, clientSecretConfigured: Boolean(data.settings.paypalClientSecret), currency: data.settings.currency, prices: data.settings.prices } }); });
 app.put('/api/admin/paypal', requireAuth, requireAdmin, (req, res) => {
   const { mode, clientId, clientSecret, currency, prices } = req.body || {};
   if (!['sandbox', 'live'].includes(mode)) return res.status(400).json({ error: 'Modo PayPal inválido.' });
@@ -255,7 +255,8 @@ app.put('/api/admin/paypal', requireAuth, requireAdmin, (req, res) => {
 });
 app.post('/api/admin/tokens', requireAuth, requireAdmin, (req, res) => {
   const count = Math.min(50, Math.max(1, Number(req.body?.count) || 1));
-  const durationDays = Math.min(3650, Math.max(1, Number(req.body?.durationDays) || 30));
+  const durationMonths = Math.min(24, Math.max(1, Number(req.body?.durationMonths) || 1));
+  const durationDays = durationMonths * 30;
   const generated = [];
   for (let i = 0; i < count; i++) {
     const code = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
@@ -270,7 +271,9 @@ app.post('/api/tokens/redeem', requireAuth, (req, res) => {
   const token = data.tokens[code];
   if (!token || token.usedBy) return res.status(400).json({ error: 'Token inválido o ya utilizado.' });
   token.usedBy = req.user.email; token.usedAt = new Date().toISOString();
-  const user = data.users[req.user.email]; user.plan = 'premium'; user.premiumUntil = new Date(Date.now() + token.durationDays * 86400000).toISOString();
+  const user = data.users[req.user.email];
+  const previous = Date.parse(user.premiumUntil || '') || 0;
+  user.plan = 'premium'; user.premiumUntil = new Date(Math.max(Date.now(), previous) + Number(token.durationDays || 30) * 86400000).toISOString();
   save(); res.json({ ok: true, plan: user.plan, premiumUntil: user.premiumUntil });
 });
 
