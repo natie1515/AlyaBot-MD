@@ -243,7 +243,8 @@ try {
   if (premiumCommands.has(command) && !isOwner) {
     const premiumUser = await db.getUser(sender);
     const activePremium = premiumUser?.plan === 'premium' && Number(premiumUser.premiumUntil || 0) > Date.now();
-    if (!activePremium) return msg.reply('✦ Este comando es exclusivo de *AlyaBot Premium*.\nActiva Premium con #redeempremium TOKEN o desde la tienda del panel.');
+    const socketOwnerPremium = isBotOwner && sock.panelTier === 'premium';
+    if (!activePremium && !socketOwnerPremium) return msg.reply('✦ Este comando es exclusivo de *Nekora Premium*.\nActiva Premium desde el panel o consulta al administrador.');
   }
 
   await cmdData.run({ msg, sock, args, command, usedPrefix, text, groupMetadata, participants, isAdmins, isBotAdmins, isOwner, __dirname: global.plugins[cmdData.pluginKey]?.dirname });
