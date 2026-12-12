@@ -1,42 +1,46 @@
-# AlyaBot Web Panel
+# Nekora Panel
 
-The web panel starts in the same Node process as the WhatsApp bot and listens on `0.0.0.0:$PORT` (defaults to 3000). Set your hosting provider's assigned `PORT`; do not hardcode a hosting port.
+Nekora runs the WhatsApp bot and its web control panel in one Node.js process. The panel listens on `0.0.0.0:$PORT`, so use the port assigned by your hosting provider.
 
-## Required environment
+## Environment
 
-Copy `.env.example` into your hosting environment (do not commit real credentials):
+Configure these values in the host's environment panel (never commit real secrets):
+
+- `PORT`: supplied by the hosting provider (defaults to 3000).
 - `PANEL_BASE_URL`: public HTTPS origin, without a trailing slash.
-- `PANEL_ADMIN_EMAIL`: initially `danivelasco745@gmail.com`.
+- `PANEL_ADMIN_EMAIL`: `danivelasco745@gmail.com`.
 - `SESSION_SECRET`: long random secret.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: Google OAuth Web client.
+- `PAYPAL_MODE`: `sandbox` for tests or `live` for production.
+- `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_CURRENCY`: PayPal REST app credentials and currency.
 
-In Google Cloud Console, add `PANEL_BASE_URL/auth/google/callback` as an authorized redirect URI. The admin role is granted only when the verified Google email exactly matches `PANEL_ADMIN_EMAIL`.
+Google OAuth redirect URI: `PANEL_BASE_URL/auth/google/callback`. The admin role is granted only to the verified Google account matching `PANEL_ADMIN_EMAIL`.
 
 ## Start
 
-Use Node.js 25+ and run:
+Use Node.js 25+:
 
 ```sh
 npm install
-BOT_PAIRING_METHOD=qr npm start
+npm start
 ```
 
-The panel is served at the hosting URL. On a non-interactive host the bot defaults to QR mode; set `BOT_PAIRING_METHOD=code` and `BOT_PHONE_NUMBER` if you explicitly need pairing-code mode.
+Open `PANEL_BASE_URL`. Keep persistent storage for `data/panel-data.json`, `data/uploads/`, `database.json`, and `Sessions/`.
 
-## Features currently added
+## Panel features
 
-- Google OAuth login and admin-email authorization.
-- Mobile-first dark/purple panel with overview, socket status, Premium and Admin sections.
-- Admin PayPal credential/mode/currency/price configuration storage.
-- Admin token generation from the panel and `#tokenpremium [cantidad] [días]` in WhatsApp.
-- `#redeempremium ALYA-TOKEN` to redeem one-time tokens in WhatsApp.
-- Customization commands are gated behind an active Premium plan.
+- Google login and administrator-only panel.
+- Five-step socket wizard: select Free or Premium, enter WhatsApp number, choose QR or 8-digit pairing, link, then configure the bot.
+- Free sockets are limited to three per account; 8-digit pairing and full customization require Premium.
+- Bot images upload to `data/uploads/` and are served from this same server/domain at `/uploads/<file>`.
+- Premium bot owner can customize only their own socket. They do not receive the global bot owner's command permissions.
+- Admin can configure PayPal sandbox/live credentials, currency and plan prices, and generate single-use Premium tokens.
+- PayPal Orders/Capture is performed server-side; Premium is activated only after a completed capture is verified against the signed-in account, order, amount and currency.
+- WhatsApp commands: `#tokenpremium [cantidad] [días]` (global owner only) and `#redeempremium NEKO-TOKEN`.
 
-## Important integration notes
+## Production checklist
 
-- The panel's socket list reflects live in-memory bot connections. Web-based QR/pairing creation still needs a dedicated pairing bridge; the UI intentionally does not pretend a socket was created.
-- PayPal settings are stored securely on the server filesystem with restrictive file permissions. A verified PayPal Orders/Capture checkout is not yet enabled; do not advertise checkout as live until that integration is implemented and tested.
-- Google accounts and WhatsApp JIDs are separate identities. Premium activation for WhatsApp commands is currently done by redeeming the token in WhatsApp with `#redeempremium`.
-- Persistent storage must be mounted for `data/panel-data.json`, `database.json`, and `Sessions/`.
-- Put the service behind HTTPS. OAuth cookies are marked Secure.
-- Baileys 7.x has breaking changes from 6.x. Test existing serialized messages, session restore, QR and pairing code, media, groups and SubBots before moving production sessions.
+1. Configure HTTPS, Google OAuth credentials and a strong `SESSION_SECRET`.
+2. Configure PayPal sandbox credentials and complete a test purchase before switching to live.
+3. Ensure the host provides persistent storage for the folders/files above.
+4. Test QR and pairing code, reconnect after restart, groups, media, and command permission boundaries on a test WhatsApp account before migrating production sessions.
