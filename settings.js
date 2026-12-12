@@ -2,7 +2,7 @@ import fs from 'fs';
 import { watchFile, unwatchFile } from 'fs'
 import { fileURLToPath } from 'url'
 
-global.owner = ['5492916450307']
+global.owner = ['559296077349']
 
 /* API usada por los demás comandos (IA, NSFW, gacha, etc.). Los descargadores usan global.APIs (abajo). */
 
