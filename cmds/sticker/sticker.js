@@ -10,7 +10,8 @@ export default {
   run: async ({ msg, sock, args, command, text, usedPrefix: prefix }) => {
     try {
       const quoted = msg.quoted ? msg.quoted : msg
-      const mime = (quoted.msg || quoted).mimetype || ''
+      const mediaNode = quoted.msg || quoted
+      const mime = mediaNode.mimetype || ''
       let user = await db.getUser(msg.sender)
       const name = user.name
       let texto1 = user.metadatos || `S'ᴛᴇʟʟᴀʀ 🧠 WᴀBᴏᴛ`
@@ -21,19 +22,26 @@ export default {
       let author = marca.length > 1 ? marca[1] : texto2
 
       if (/image/.test(mime) || /webp/.test(mime)) {
-        let buffer = await quoted.download()
+        const buffer = await quoted.download()
+        if (!buffer?.length) return msg.reply('❖ No pude descargar la imagen.')
         const media = { mimetype: mime, data: buffer }
         const metadata = { packname: pack, author: author, categories: [''] }
         const stickerPath = await writeExif(media, metadata)
         await sock.sendMessage(msg.chat, { sticker: { url: stickerPath }}, { quoted: msg })
         fs.unlinkSync(stickerPath)
       } else if (/video/.test(mime)) {
-        if ((quoted.msg || quoted).seconds > 20) return msg.reply('❖ El video no puede ser muy largo')
-        let buffer = await quoted.download()
+        const seconds = Number(mediaNode.seconds || 0)
+        if (seconds > 25) return msg.reply('❖ El video no puede durar más de 25 segundos.')
+        const buffer = await quoted.download()
+        if (!buffer?.length) return msg.reply('❖ No pude descargar el video. Inténtalo otra vez.')
         const tmpFile = `./lib/system/tmp/video-${Date.now()}.mp4`
+        fs.mkdirSync('./lib/system/tmp', { recursive: true })
         fs.writeFileSync(tmpFile, buffer)
-        await sock.sendVideoAsSticker(msg.chat, tmpFile, msg, { packname: pack, author: author })
-        fs.unlinkSync(tmpFile)
+        try {
+          await sock.sendVideoAsSticker(msg.chat, tmpFile, msg, { packname: pack, author: author })
+        } finally {
+          if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
+        }
       } else if (args[0] && isUrl(args[0])) {
         const url = args[0]
         const res = await fetch(url)
@@ -48,6 +56,7 @@ export default {
         return sock.reply(msg.chat, `❀ Por favor, envía una imagen, video o URL para hacer un sticker.`, msg)
       }
     } catch (e) {
+      console.error('[STICKER]', e)
       return msg.reply(msgglobal)
     }
   }
