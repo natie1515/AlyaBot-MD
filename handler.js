@@ -19,7 +19,7 @@ const botJid = sock.user.id.split(':')[0] + '@s.whatsapp.net' || sock.user.lid
 const chatData = await db.getChat(msg.chat)
 const settings = await db.getSettings(botJid)  
 
-  const isOwner = global.owner.map(num => num + '@s.whatsapp.net').includes(sender);
+  const isOwner = global.owner.map(num => num + '@s.whatsapp.net').includes(sender);\n  const isBotOwner = settings.owner === sender;
   const isROwner = [botJid, ...(settings.owner ? [settings.owner] : []), ...global.owner.map(num => num + '@s.whatsapp.net')].includes(sender);
 
   let groupMetadata = null;
