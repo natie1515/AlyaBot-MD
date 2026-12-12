@@ -80,7 +80,7 @@ app.get('/auth/google', (req, res) => {
 app.get('/auth/google/callback', async (req, res) => {
   try {
 
-    const oauth = createOAuth(publicBaseUrl(req));    const oauth = createOAuth(publicBaseUrl(req));
+    const oauth = createOAuth(publicBaseUrl(req));
     const saved = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('stellar_oauth='))?.slice(14) || '';
     const [state, signature] = saved.split('.');
     if (!state || state !== req.query.state || signature !== sign(state)) return res.status(400).send('Estado OAuth inválido.');
