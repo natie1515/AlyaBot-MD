@@ -240,7 +240,7 @@ try {
     await db.updateChatUser(msg.chat, msg.sender, 'stats', userStats.stats)
   }
 
-  const premiumCommands = new Set(['setbotname','setname','setbanner','setmenubanner','setbotcurrency','setbotlink','setlink','setbotowner','setbotprefix','setpfp','setusername','setstatus']);
+  const premiumCommands = new Set(['setbotname','setname','setbanner','setmenubanner','setbotcurrency','setbotlink','setlink','setbotowner','setbotprefix','setpfp','setusername','setstatus','setgpbanner','setgpdesc','setwelcome','setbye','setpackmeta','setpackname','setpackdesc','setpackprivate','setpackpublic']);
   if (premiumCommands.has(command) && !isOwner) {
     const premiumUser = await db.getUser(sender);
     const activePremium = premiumUser?.plan === 'premium' && Number(premiumUser.premiumUntil || 0) > Date.now();
