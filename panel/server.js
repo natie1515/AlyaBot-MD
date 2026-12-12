@@ -11,7 +11,7 @@ import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 
 const app = express();
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 25747);
 const HOST = '0.0.0.0';
 const ADMIN_EMAIL = (process.env.PANEL_ADMIN_EMAIL || 'danivelasco745@gmail.com').toLowerCase();
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
@@ -367,7 +367,7 @@ app.get('/api/admin/config-status', requireAuth, requireAdmin, (req, res) => res
   detectedBaseUrl: publicBaseUrl(req),
   listenHost: HOST,
   listenPort: PORT,
-  portSource: process.env.PORT ? 'PORT asignado por el hosting' : 'PORT predeterminado'
+  portSource: process.env.PORT ? 'PORT asignado por el hosting' : process.env.SERVER_PORT ? 'SERVER_PORT asignado por el hosting' : 'Puerto Nekora predeterminado (25747)'
 }));
 app.put('/api/admin/server', requireAuth, requireAdmin, (req, res) => {
   const url = String(req.body?.publicBaseUrl || '').trim().replace(/\/$/, '');
