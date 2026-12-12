@@ -20,8 +20,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("nekora", MODE_PRIVATE);
-        String saved = prefs.getString("server", "");
-        if (saved.isEmpty()) showSetup(); else openPanel(saved);
+        showSetup();
     }
 
     private void showSetup() {
@@ -72,7 +71,6 @@ public class MainActivity extends Activity {
                 .setShowTitle(true)
                 .build();
             tabs.launchUrl(this, Uri.parse(url));
-            finish();
         } catch (Exception e) {
             Toast.makeText(this, "No se pudo abrir el panel. Comprueba el dominio.", Toast.LENGTH_LONG).show();
             showSetup();
