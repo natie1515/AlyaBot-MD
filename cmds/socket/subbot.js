@@ -270,14 +270,9 @@ export async function startSubBot(
       return;
     }
 
-    if (qr && panelOptions?.onPairing) {
+    if (qr && panelOptions?.onPairing && !isCode) {
       try {
-        if (isCode) {
-          const pairing = await clientes.requestPairingCode(phone);
-          await panelOptions.onPairing({ method: 'code', code: pairing?.match(/.{1,4}/g)?.join('-') || pairing });
-        } else {
-          await panelOptions.onPairing({ method: 'qr', qr });
-        }
+        await panelOptions.onPairing({ method: 'qr', qr });
       } catch (error) { await panelOptions.onPairing({ error: error?.message || String(error) }); }
     }
 
@@ -313,6 +308,29 @@ export async function startSubBot(
       }
     }
   });
+
+  // El código de 8 dígitos se solicita al iniciar el socket, no esperando el evento QR.
+  // Baileys puede no emitir QR cuando se usa vinculación por número.
+  if (isCode && panelOptions?.onPairing) {
+    let pairingAttempts = 0;
+    const requestPanelPairingCode = async () => {
+      if (clientes.ended || state.creds.registered || pairingAttempts >= 3) return;
+      pairingAttempts++;
+      try {
+        const pairing = await clientes.requestPairingCode(phone);
+        const code = pairing?.match(/.{1,4}/g)?.join('-') || pairing;
+        await panelOptions.onPairing({ method: 'code', code });
+      } catch (error) {
+        if (clientes.ended || state.creds.registered) return;
+        if (pairingAttempts < 3) {
+          setTimeout(requestPanelPairingCode, 1800);
+        } else {
+          await panelOptions.onPairing({ error: error?.message || String(error) });
+        }
+      }
+    };
+    setTimeout(requestPanelPairingCode, 3000);
+  }
 
   return clientes;
 }
