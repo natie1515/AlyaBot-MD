@@ -78,7 +78,7 @@ const requireAdmin = (req, res, next) => { if (req.user?.email?.toLowerCase() !=
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '32kb' }));
 app.use(express.static(path.resolve('panel/public')));
-const cleanUsername = value => String(value || '').normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 24);
+const cleanUsername = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 24);
 const validEmail = value => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(value || '')) && String(value).length <= 254;
 const findUserByLogin = value => { const login = String(value || '').trim().toLowerCase(); return Object.values(data.users).find(u => u.email?.toLowerCase() === login || u.username?.toLowerCase() === login); };
 const authSession = (res, email) => { const payload = b64({ email, exp: Date.now() + 7 * 86400000 }); cookie(res, payload + '.' + sign(payload)); };
