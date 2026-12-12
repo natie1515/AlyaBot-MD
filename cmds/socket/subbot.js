@@ -118,6 +118,17 @@ export async function startSubBot(
       clientes.panelConnectedAt = new Date().toISOString();
       clientes.userId = cleanJid(clientes.user?.id?.split('@')[0]);
       const botDir = clientes.userId + '@s.whatsapp.net';
+      if (clientes.panelSocketId) {
+        try {
+          const socketSettings = await db.getSettings(botDir);
+          if (clientes.panelOwnerJid) await db.updateSettings(botDir, 'owner', clientes.panelOwnerJid);
+          const cfg = clientes.panelConfig || {};
+          for (const [key, value] of Object.entries({ namebot2: cfg.name, currency: cfg.currency, banner: cfg.banner, prefijo: cfg.prefix })) {
+            if (value !== undefined && value !== null && String(value).trim()) await db.updateSettings(botDir, key, value);
+          }
+          clientes.panelSettingsId = botDir;
+        } catch (error) { console.error('[panel socket config]', error?.message || error); }
+      }
       
       if (!global.conns.find((c) => c.userId === clientes.userId)) {
         global.conns.push(clientes);
