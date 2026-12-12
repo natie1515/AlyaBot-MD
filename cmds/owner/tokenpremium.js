@@ -30,6 +30,6 @@ export default {
       codes.push(code);
     }
     save(data);
-    return msg.reply('✦ *TOKENS PREMIUM GENERADOS*\n\n' + codes.map((x, i) => (i + 1) + '. ' + x).join('\n') + '\n\nDuración: *' + durationDays + ' días*\nUsa #redeempremium TOKEN para activar.');
+    return msg.reply('✦ *TOKENS PREMIUM GENERADOS*\n\n' + codes.map((x, i) => (i + 1) + '. ' + x).join('\n') + '\n\nDuración: *' + durationDays + ' días*\nUsa #premium TOKEN para activar.');
   }
 };
