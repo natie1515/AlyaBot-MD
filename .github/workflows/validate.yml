@@ -1,4 +1,4 @@
-name: Validate Nekora Server and Panel
+name: Validate Nekora Main — Server, Panel and APK
 on:
   push:
     branches: [main, panel-google-paypal-baileys72]
