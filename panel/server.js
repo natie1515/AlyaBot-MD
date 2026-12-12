@@ -72,6 +72,13 @@ Object.assign(data.settings, {
   prices: { month: '2.55', twoMonths: '4.80', year: '27.38', ...(data.settings.prices || {}) },
   publicBaseUrl: data.settings.publicBaseUrl || ''
 });
+global.panelSocketStatus = (socketId, status) => {
+  if (!socketId) return;
+  const record = data.socketRecords?.[socketId];
+  if (record && record.status !== 'deleted') { record.status = status; save(); }
+  const state = panelSessions.get(socketId);
+  if (state) state.status = status;
+};
 const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(tmp, DB_FILE); };
 const b64 = v => Buffer.from(JSON.stringify(v)).toString('base64url');
 const sign = v => crypto.createHmac('sha256', SESSION_SECRET || 'missing-session-secret').update(v).digest('base64url');
@@ -262,6 +269,7 @@ app.delete('/api/sockets/:id', requireAuth, (req, res) => {
   data = readDB();
   const record = data.socketRecords?.[req.params.id];
   if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
+  global.stopSubBot?.(record.id);
   const client = (global.conns || []).find(c => c.panelSocketId === record.id);
   if (client) {
     try { client.end?.(new Error('Socket desvinculado desde Nekora Panel')); } catch {}

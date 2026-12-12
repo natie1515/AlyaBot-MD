@@ -1,3 +1,4 @@
+import { isPremiumBotUser, isPremiumSocket } from '#premium'
 import db from "#db"
 import ws from 'ws';
 import moment from 'moment';
@@ -257,9 +258,9 @@ try {
   ]);
   if ((premiumCommands.has(command) || premiumDownloadCommands.has(command)) && !isOwner) {
     const premiumUser = await db.getUser(sock.panelOwnerJid || (isBotOwner ? sender : sender));
-    const premiumExpiry = Number(premiumUser?.premiumUntil || 0);
-    const activePremium = premiumUser?.plan === 'premium' && premiumExpiry + 24 * 60 * 60 * 1000 > Date.now();
-    const socketOwnerPremium = sock.panelTier === 'premium';
+    const activePremium = isPremiumBotUser(premiumUser);
+    // A Premium socket only counts while its owner's subscription is still active.
+    const socketOwnerPremium = isPremiumSocket(sock);
     if (!activePremium && !socketOwnerPremium) {
       const isDownload = premiumDownloadCommands.has(command);
       return msg.reply(isDownload

@@ -1,6 +1,7 @@
 import db from "#db";
 import { commands } from '../../lib/system/comandos.js';
 import { linksPreview } from '#serialize';
+import { planOf, PLAN_LABEL, isPremiumSocket } from '#premium';
 
 export default {
   command: ['allmenu', 'help', 'menu'],
@@ -22,12 +23,25 @@ export default {
       const isOficialBot = botId === oficialId;
       const botType = isOficialBot
         ? '𝐎𝐰𝐧𝐞𝐫'
-            : '𝐒𝐮𝐛-𝐁𝐨𝐭';
+        : isPremiumSocket(sock)
+          ? '𝐒𝐨𝐜𝐤𝐞𝐭 𝐏𝐫𝐞𝐦𝐢𝐮𝐦'
+          : '𝐒𝐨𝐜𝐤𝐞𝐭 𝐆𝐫𝐚𝐭𝐢𝐬';
+
+      const senderPlan = planOf({
+        sender: msg.sender,
+        botJid: botId,
+        sock,
+        botSettings,
+        botUser: await db.getUser(msg.sender),
+        isGlobalOwner: (global.owner || []).map((n) => n + '@s.whatsapp.net').includes(msg.sender),
+      });
+      const planIcon = { owner: '👑', premium: '💎', free: '🌱' }[senderPlan];
 
       const own = await db.getUser(owner);
 
       let menu = `‎   ── ˙ ¡𝐇ola!, soy ${botname2} (*${botType}*) .
 ✎ ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ʟᴏs ᴄᴏᴍᴀɴᴅᴏs
+- ${planIcon} │ Tu plan: *${PLAN_LABEL[senderPlan]}*${senderPlan === 'free' ? ` _(activa Premium con ${prefix}premium TOKEN)_` : ''}
 
 ︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵ ᅟິᅟᅟ︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵
 

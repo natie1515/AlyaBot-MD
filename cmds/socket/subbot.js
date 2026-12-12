@@ -22,6 +22,47 @@ let reintentos = {};
 let commandFlags = {};
 global.SUBBOTSESSIONS = new Map()
 
+// One live socket per session id, so a reconnect never leaves a second socket writing to the same creds.
+const activeSockets = new Map();
+const restartTimers = new Map();
+const reconnects = {};
+
+function endSocket(sock) {
+  if (!sock) return;
+  sock.ended = true;
+  try { sock.ev.removeAllListeners(); } catch {}
+  try { sock.end(undefined); } catch {}
+  try { sock.ws?.close?.(); } catch {}
+}
+
+function dropConn(sock) {
+  if (!Array.isArray(global.conns)) return;
+  for (let i = global.conns.length - 1; i >= 0; i--) if (global.conns[i] === sock) global.conns.splice(i, 1);
+}
+
+/** Stops a sub-bot for good (used by the panel before deleting its session folder). */
+export function stopSubBot(id, keepAttempts = false) {
+  clearTimeout(restartTimers.get(id));
+  restartTimers.delete(id);
+  const sock = activeSockets.get(id);
+  activeSockets.delete(id);
+  if (!keepAttempts) delete reconnects[id];
+  if (sock) { dropConn(sock); endSocket(sock); }
+}
+global.stopSubBot = stopSubBot;
+
+// A late write into a session folder that was just removed must not kill the whole bot process.
+if (!global.__subbotRejectionGuard) {
+  global.__subbotRejectionGuard = true;
+  process.on('unhandledRejection', (reason) => {
+    if (reason?.code === 'ENOENT' && /Sessions[\\/]/.test(String(reason.path || ''))) {
+      console.log(chalk.gray('[ ✿  ]  Escritura tardía en una sesión eliminada (ignorada).'));
+      return;
+    }
+    throw reason;
+  });
+}
+
 const cleanJid = (jid = '') => jid.replace(/:\d+/, '').split('@')[0];
 
 export async function startSubBot(
@@ -45,6 +86,7 @@ export async function startSubBot(
   const sessionFolder = `./Sessions/Subs/${id}`;
   const senderId = msg?.sender;
 
+  stopSubBot(id, true);
   const { state, saveCreds } = await useMultiFileAuthState(sessionFolder);
   const { version } = await fetchLatestBaileysVersion();
 
@@ -81,7 +123,18 @@ export async function startSubBot(
   clientes.panelOwnerJid = panelOptions?.ownerJid || null;
   clientes.panelConfig = panelOptions?.config || {};
   
-  clientes.ev.on('creds.update', saveCreds);
+  activeSockets.set(id, clientes);
+  const safeSaveCreds = async () => {
+    if (clientes.ended) return;
+    try { await saveCreds(); }
+    catch (e) {
+      if (clientes.ended) return;
+      if (e?.code === 'ENOENT') {
+        try { fs.mkdirSync(sessionFolder, { recursive: true }); await saveCreds(); } catch {}
+      } else console.error('[ ✿  ] No se pudieron guardar las credenciales:', e?.message || e);
+    }
+  };
+  clientes.ev.on('creds.update', safeSaveCreds);
 
   clientes.decodeJid = (jid) => {
     if (!jid) return jid;
@@ -137,11 +190,15 @@ export async function startSubBot(
         } catch (error) { console.error('[panel socket config]', error?.message || error); }
       }
       
-      if (!global.conns.find((c) => c.userId === clientes.userId)) {
-        global.conns.push(clientes);
+      for (let i = global.conns.length - 1; i >= 0; i--) {
+        const c = global.conns[i];
+        if (c !== clientes && (c.userId === clientes.userId || (clientes.panelSocketId && c.panelSocketId === clientes.panelSocketId))) global.conns.splice(i, 1);
       }
+      if (!global.conns.includes(clientes)) global.conns.push(clientes);
 
       delete reintentos[clientes.userId || id];
+      reconnects[id] = 0;
+      global.panelSocketStatus?.(clientes.panelSocketId, 'online');
       await joinChannels(clientes);
       console.log(chalk.gray(`[ ✿  ]  SUB-BOT conectado: ${clientes.userId}`));
 
@@ -162,52 +219,55 @@ export async function startSubBot(
     }
 
     if (connection === 'close') {
-      const botId = clientes.userId || id;
       const reason = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.reason || 0;
-      const intentos = reintentos[botId] || 0;
-      reintentos[botId] = intentos + 1;
+      clientes.isInit = false;
+      botReady = false;
+      dropConn(clientes);
+      if (clientes.ended) return;
 
-      if ([401, 403].includes(reason)) {
-        if (intentos < 3) {
-          console.log(
-            chalk.gray(
-              `[ ✿  ]  SUB-BOT ${botId} Conexión cerrada (código ${reason}) intento ${intentos}/3 → Reintentando...`,
-            ),
-          );
-          setTimeout(() => {
-            startSubBot(msg, client, caption, isCode, phone, chatId, isCommand, panelOptions);
-          }, 3000);
-        } else {
-          console.log(
-            chalk.gray(`[ ✿  ]  SUB-BOT ${botId} Falló tras 3 intentos. Eliminando sesión.`),
-          );
-          try {
-            fs.rmSync(sessionFolder, { recursive: true, force: true });
-          } catch (e) {
-            console.error(`[ ✿  ] No se pudo eliminar la carpeta ${sessionFolder}:`, e);
-          }
-          delete reintentos[botId];
-        }
-        return;
-      }
+      const restart = (delay) => {
+        clearTimeout(restartTimers.get(id));
+        restartTimers.set(id, setTimeout(() => {
+          restartTimers.delete(id);
+          startSubBot(msg, client, caption, isCode, phone, chatId, isCommand, panelOptions)
+            .catch((e) => console.error(`[ ✿  ]  SUB-BOT ${id} no pudo reiniciarse:`, e?.message || e));
+        }, delay));
+      };
 
-      if (
-        [
-          DisconnectReason.connectionClosed,
-          DisconnectReason.connectionLost,
-          DisconnectReason.timedOut,
-          DisconnectReason.connectionReplaced,
-        ].includes(reason)
-      ) {
+      // The phone removed the linked device (or WhatsApp refused it): retrying with the same credentials can never work.
+      if ([DisconnectReason.loggedOut, 403].includes(reason)) {
+        console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${id} sesión cerrada por WhatsApp (código ${reason}). Se elimina la sesión.`));
+        stopSubBot(id);
+        global.panelSocketStatus?.(clientes.panelSocketId, 'logged_out');
         setTimeout(() => {
-          startSubBot(msg, client, caption, isCode, phone, chatId, isCommand, panelOptions);
+          try { fs.rmSync(sessionFolder, { recursive: true, force: true }); }
+          catch (e) { console.error(`[ ✿  ] No se pudo eliminar la carpeta ${sessionFolder}:`, e); }
         }, 3000);
         return;
       }
 
-      setTimeout(() => {
-        startSubBot(msg, client, caption, isCode, phone, chatId, isCommand);
-      }, 3000);
+      // Normal step right after scanning the QR / entering the code: reconnect at once with the same session.
+      if (reason === DisconnectReason.restartRequired) { restart(500); return; }
+
+      // Another device is using these credentials: reconnecting would only start a tug of war.
+      if (reason === DisconnectReason.connectionReplaced) {
+        console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${id} reemplazado por otra sesión. No se reconecta.`));
+        stopSubBot(id);
+        global.panelSocketStatus?.(clientes.panelSocketId, 'replaced');
+        return;
+      }
+
+      const attempt = (reconnects[id] = (reconnects[id] || 0) + 1);
+      if (attempt > 8) {
+        console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${id} sin conexión tras ${attempt - 1} intentos. Usa #reload para reintentar.`));
+        stopSubBot(id);
+        global.panelSocketStatus?.(clientes.panelSocketId, 'offline');
+        return;
+      }
+      const delay = Math.min(30000, 2000 * 2 ** (attempt - 1));
+      console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${id} conexión cerrada (código ${reason || 'desconocido'}) → reintento ${attempt}/8 en ${Math.round(delay / 1000)}s`));
+      restart(delay);
+      return;
     }
 
     if (qr && panelOptions?.onPairing) {
