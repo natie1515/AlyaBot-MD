@@ -242,9 +242,6 @@ export async function startSubBot(
         clientes.ended = true;
         stopSubBot(id);
         global.panelSocketStatus?.(clientes.panelSocketId, 'error');
-        const panelState = panelOptions?.socketId && global.panelSocketStatus
-          ? null
-          : null;
         if (panelOptions?.onPairing) {
           try { await panelOptions.onPairing({ error: `WhatsApp cerró la vinculación (código ${reason}): ${detail}` }); } catch {}
         }
