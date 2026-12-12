@@ -39,8 +39,8 @@ function normalizePhone(input) {
 
 console.log(chalk.blue.bold('\n INICIANDO SISTEMA ...'))
 console.log(chalk.cyan(`
-      Stellar | Wa Bot
-     Powered by I'm Diego ~
+      Nekora | WhatsApp Bot
+     Nekora Bot Manager
 `))
 
 const BOT_TYPES = [
