@@ -14,7 +14,7 @@ global.api = {
 global.APIs = {
   MelodyApi: {
     url: process.env.MELODIA_API_URL || 'https://api.melodiaauris.qzz.io',
-    key: process.env.MELODIA_API_KEY || ''
+    key: process.env.MELODIA_API_KEY || '1cxzmh582IjSRMteBpzkxV7Ek5QtRNjrmGoDXnE6exfShhKu'
   },
   yupra: { url: 'https://api.yupra.my.id', key: null },
   delirius: { url: 'https://api.delirius.store', key: null },
