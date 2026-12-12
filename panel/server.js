@@ -113,13 +113,29 @@ app.post('/auth/login', throttleAuth, async (req, res) => { const user = findUse
 app.post('/auth/forgot', throttleAuth, async (req, res) => { const user = findUserByLogin(req.body?.login); const generic = 'Si existe una cuenta con esos datos, enviaremos un enlace de recuperación.'; if (!user) return res.json({ ok: true, message: generic }); if (!SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: 'El administrador todavía no configuró el correo SMTP.' }); const token = crypto.randomBytes(32).toString('hex'), hash = crypto.createHash('sha256').update(token).digest('hex'); data.emailTokens[hash] = { email: user.email, purpose: 'reset', expiresAt: Date.now() + 1800000 }; save(); try { const url = publicBaseUrl(req) + '/?reset=' + token; await sendAccountMail({ to: user.email, subject: 'Recupera tu contraseña Nekora', title: 'Restablece tu contraseña', intro: 'Recibimos una solicitud para cambiar la contraseña. El enlace es válido durante 30 minutos.', button: 'Crear nueva contraseña', url, footer: 'Si no solicitaste este cambio, ignora el mensaje.' }); } catch (e) { delete data.emailTokens[hash]; save(); console.error('[forgot]', e.message); return res.status(503).json({ error: 'No pudimos enviar el correo. Comprueba SMTP.' }); } res.json({ ok: true, message: generic }); });
 app.post('/auth/reset', throttleAuth, async (req, res) => { const token = String(req.body?.token || ''), password = String(req.body?.password || ''); if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' }); const hash = crypto.createHash('sha256').update(token).digest('hex'), item = data.emailTokens[hash]; if (!item || item.purpose !== 'reset' || item.expiresAt < Date.now()) return res.status(400).json({ error: 'El enlace no es válido o ha caducado.' }); const user = data.users[item.email]; if (!user) return res.status(400).json({ error: 'Cuenta no encontrada.' }); user.passwordHash = await bcrypt.hash(password, 12); user.passwordChangedAt = new Date().toISOString(); delete data.emailTokens[hash]; save(); res.json({ ok: true, message: 'Contraseña actualizada. Ya puedes iniciar sesión.' }); });
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'Nekora Panel', port: PORT }));
+const appCodes = new Map();
+setInterval(() => { const now = Date.now(); for (const [k, v] of appCodes) if (v.exp < now) appCodes.delete(k); }, 60000).unref();
+app.get('/auth/app-exchange', throttleAuth, (req, res) => {
+  const code = String(req.query.code || ''), verifier = String(req.query.v || '');
+  const item = appCodes.get(code);
+  appCodes.delete(code);
+  if (!item || item.exp < Date.now() || !/^[A-Za-z0-9_-]{43}$/.test(verifier)) return res.status(400).send('El enlace de la app no es válido o caducó. Vuelve a intentarlo.');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const a = Buffer.from(challenge), b = Buffer.from(item.challenge);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(400).send('Verificación de la app fallida.');
+  authSession(res, item.email);
+  res.redirect('/home');
+});
 app.get('/auth/google', (req, res) => {
   const baseUrl = publicBaseUrl(req);
   const oauth = createOAuth(baseUrl);
   if (!oauth || !SESSION_SECRET || !baseUrl.startsWith('https://')) return res.status(503).send('Configura Google OAuth, SESSION_SECRET y un dominio HTTPS público en Administración o en el hosting.');
   const state = crypto.randomBytes(24).toString('hex');
   const signedState = state + '.' + sign(state);
-  res.setHeader('Set-Cookie', 'stellar_oauth=' + signedState + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
+  const cookies = ['stellar_oauth=' + signedState + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600'];
+  const challenge = String(req.query.c || '');
+  if (req.query.app === '1' && /^[A-Za-z0-9_-]{43}$/.test(challenge)) cookies.push('nekora_app=' + challenge + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
+  res.setHeader('Set-Cookie', cookies);
   res.redirect(oauth.generateAuthUrl({ access_type: 'online', prompt: 'select_account', scope: ['openid', 'email', 'profile'], state }));
 });
 app.get('/auth/google/callback', async (req, res) => {
@@ -141,6 +157,14 @@ app.get('/auth/google/callback', async (req, res) => {
     data.users[email].picture = p.picture || data.users[email].picture;
     data.users[email].lastLogin = new Date().toISOString();
     save();
+    const appChallenge = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('nekora_app='))?.slice(11) || '';
+    if (/^[A-Za-z0-9_-]{43}$/.test(appChallenge)) {
+      const code = crypto.randomBytes(32).toString('base64url');
+      appCodes.set(code, { email, challenge: appChallenge, exp: Date.now() + 120000 });
+      res.setHeader('Set-Cookie', ['stellar_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0', 'nekora_app=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0']);
+      const link = 'nekora://auth?code=' + code;
+      return res.type('html').send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Volver a Nekora</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#07070a;color:#fff;font-family:system-ui,sans-serif;text-align:center"><div style="padding:24px"><h2>Sesión verificada</h2><p style="color:#9a96a8">Volviendo a la app Nekora…</p><a href="' + link + '" style="display:inline-block;margin-top:14px;padding:15px 26px;border-radius:18px;background:#8b5cf6;color:#fff;text-decoration:none;font-weight:700">Abrir Nekora</a></div><script>setTimeout(function(){location.href=' + JSON.stringify(link) + '},250)</script></body>');
+    }
     const payload = b64({ email, exp: Date.now() + 7 * 86400000 });
     cookie(res, payload + '.' + sign(payload));
     res.setHeader('Set-Cookie', ['stellar_session=' + payload + '.' + sign(payload) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800', 'stellar_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0']);
