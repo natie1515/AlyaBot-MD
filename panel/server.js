@@ -23,7 +23,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 app.use('/uploads', express.static(UPLOAD_DIR, { fallthrough: false, maxAge: '7d' }));
 const panelSessions = new Map();
-const upload = multer({ storage: multer.diskStorage({ destination: (_req, _file, cb) => cb(null, UPLOAD_DIR), filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname).toLowerCase()) }), limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, /^image\\/(png|jpeg|webp|gif)$/.test(file.mimetype)) });
+const upload = multer({ storage: multer.diskStorage({ destination: (_req, _file, cb) => cb(null, UPLOAD_DIR), filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname).toLowerCase()) }), limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, /^image\/(png|jpeg|webp|gif)$/.test(file.mimetype)) });
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const readDB = () => {
   try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
@@ -85,7 +85,7 @@ app.get('/api/me', requireAuth, (req, res) => {
   res.json({ user: { ...user, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots: global.conns?.length || 0, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
 });
 
-const normalizePhone = value => String(value || '').replace(/\\D/g, '');
+const normalizePhone = value => String(value || '').replace(/\D/g, '');
 const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() > Date.now());
 app.post('/api/sockets/start', requireAuth, async (req, res) => {
   try {
