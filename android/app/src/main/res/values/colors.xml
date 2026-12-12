@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nk_bg">#07060B</color>
+    <color name="nk_violet">#8B5CF6</color>
+    <color name="nk_violet_dark">#4A22C9</color>
+    <color name="nk_text">#F5F2FB</color>
+    <color name="nk_muted">#9B97AA</color>
+</resources>

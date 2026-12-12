@@ -33,7 +33,12 @@ Uploaded bot photos, banners and GIF files are stored under `data/uploads/` and 
 
 ## Android APK
 
-GitHub Actions builds a debug APK from `android/` and publishes it as the `Nekora-Android-APK` workflow artifact. The APK does not contain a second copy of the server; it connects to the same web panel, so configure the hosting domain first.
+`android/` contains the Nekora app: a native shell (icon, splash, domain setup screen) around the hosted web panel, which runs full screen in a WebView.
+
+- First launch asks for the HTTPS domain of your server and remembers it. Profile → **Cambiar servidor** (visible only inside the app) lets you change it.
+- **Google sign-in** is blocked by Google inside WebViews, so the app opens it in Chrome Custom Tabs and comes back through the `nekora://auth` deep link. The server hands the app a one-time code (valid 2 minutes) that is bound to a verifier generated on the device (`/auth/google?app=1&c=<challenge>` → `/auth/app-exchange`), so a code cannot be reused on another device.
+- Email/password login, PayPal and file uploads work inside the app.
+- GitHub Actions (`Build Nekora Android APK`) builds the debug APK and publishes it as the `Nekora-Android-APK` artifact. Run it from the Actions tab (workflow_dispatch) or push a change under `android/`.
 
 ## Production checklist
 
