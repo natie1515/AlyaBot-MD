@@ -332,6 +332,7 @@ app.post('/api/paypal/capture-order', requireAuth, async (req, res) => {
 
 app.get('/api/admin/config-status', requireAuth, requireAdmin, (req, res) => res.json({
   googleConfigured: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
+  smtpConfigured: Boolean(SMTP_USER && SMTP_PASS),
   sessionSecretConfigured: Boolean(SESSION_SECRET),
   paypalConfigured: Boolean(data.settings.paypalClientId && data.settings.paypalClientSecret),
   publicBaseUrl: data.settings.publicBaseUrl || '',
