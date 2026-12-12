@@ -14,16 +14,15 @@ function save(data) {
   fs.renameSync(tmp, file);
 }
 export default {
-  command: ['redeempremium'],
+  command: ['premium', 'redeempremium'],
   category: 'premium',
   description: 'Canjea un token Premium de un solo uso.',
   run: async ({ msg, args }) => {
     const code = String(args[0] || '').trim().toUpperCase();
-    if (!code) return msg.reply('Usa: #redeempremium NEKO-TOKEN');
+    if (!code) return msg.reply('Usa: #premium NEKO-TOKEN');
     const data = load();
     const token = data.tokens?.[code];
     if (!token || token.usedBy) return msg.reply('✖ Token inválido o ya utilizado.');
-    const user = await db.getUser(msg.sender);
     const until = Date.now() + Number(token.durationDays || 30) * 86400000;
     token.usedBy = msg.sender;
     token.usedAt = new Date().toISOString();
