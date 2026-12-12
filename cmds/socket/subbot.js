@@ -234,15 +234,20 @@ export async function startSubBot(
         }, delay));
       };
 
-      // The phone removed the linked device (or WhatsApp refused it): retrying with the same credentials can never work.
+      // Do not erase pairing credentials automatically: a rejected/expired pairing must remain
+      // available for diagnosis and must be explicitly unlinked by the account owner.
       if ([DisconnectReason.loggedOut, 403].includes(reason)) {
-        console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${id} sesión cerrada por WhatsApp (código ${reason}). Se elimina la sesión.`));
+        const detail = lastDisconnect?.error?.message || lastDisconnect?.error?.output?.payload?.message || 'WhatsApp rechazó o cerró la vinculación.';
+        console.error(chalk.red(`[ SUB-BOT ${id} ] WhatsApp cerró la vinculación (código ${reason}): ${detail}`));
+        clientes.ended = true;
         stopSubBot(id);
-        global.panelSocketStatus?.(clientes.panelSocketId, 'logged_out');
-        setTimeout(() => {
-          try { fs.rmSync(sessionFolder, { recursive: true, force: true }); }
-          catch (e) { console.error(`[ ✿  ] No se pudo eliminar la carpeta ${sessionFolder}:`, e); }
-        }, 3000);
+        global.panelSocketStatus?.(clientes.panelSocketId, 'error');
+        const panelState = panelOptions?.socketId && global.panelSocketStatus
+          ? null
+          : null;
+        if (panelOptions?.onPairing) {
+          try { await panelOptions.onPairing({ error: `WhatsApp cerró la vinculación (código ${reason}): ${detail}` }); } catch {}
+        }
         return;
       }
 
