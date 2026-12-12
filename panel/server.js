@@ -65,7 +65,8 @@ const getSession = req => {
 const requireAuth = (req, res, next) => { req.user = getSession(req); if (!req.user) return res.status(401).json({ error: 'Inicia sesión con Google.' }); next(); };
 const requireAdmin = (req, res, next) => { if (req.user?.email?.toLowerCase() !== ADMIN_EMAIL) return res.status(403).json({ error: 'Acceso exclusivo de administración.' }); next(); };
 
-app.set('trust proxy', 1);\napp.use(express.json({ limit: '32kb' }));
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '32kb' }));
 app.use(express.static(path.resolve('panel/public')));
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'Nekora Panel', port: PORT }));
 app.get('/auth/google', (req, res) => {
