@@ -16,7 +16,7 @@
 import fs from 'fs';
 import { spawn } from 'child_process';
 import { randomBytes } from 'crypto';
-import { prepareWAMessageMedia, proto } from 'baileys';
+import { prepareWAMessageMedia, proto, downloadContentFromMessage } from 'baileys';
 import exif from '../../lib/exif.js';
 import db from '#db';
 const { writeExif } = exif;
@@ -108,6 +108,21 @@ async function ensurePatched() {
 const sessionKey = (msg) => `${msg.chat}:${msg.sender}`;
 const tmpFile = (name, ext) => { fs.mkdirSync(TMP_DIR, { recursive: true }); return `${TMP_DIR}/${name}-${Date.now()}-${randomBytes(3).toString('hex')}.${ext}`; };
 const rm = (p) => { try { if (p && fs.existsSync(p)) fs.unlinkSync(p); } catch { /* nada */ } };
+
+async function safeDownload(node, info) {
+  try { const b = await node.download(); if (b?.length) return b; } catch (e) { console.error('[asticker download]', e.message); }
+  try {
+    const content = node.msg || node.content || node;
+    const type = info.kind === 'webp' ? 'sticker' : info.kind;
+    const stream = await downloadContentFromMessage(content, type);
+    const chunks = [];
+    for await (const c of stream) chunks.push(c);
+    const b = Buffer.concat(chunks);
+    if (b.length) return b;
+  } catch (e) { console.error('[asticker download 2]', e.message); }
+  console.error('[asticker] descarga vacía', { kind: info.kind, mime: info.mime });
+  return null;
+}
 
 function clearSession(key) {
   const s = sessions.get(key);
@@ -326,7 +341,7 @@ async function finishSession(msg, sock, session, audioNode, audioInfo) {
   session.processing = true;
   await react(sock, msg, '⏳');
   try {
-    const buf = await audioNode.download();
+    const buf = await safeDownload(audioNode, audioInfo);
     if (!buf?.length) throw new Error('No pude descargar el audio.');
     const audioMsg = await buildAudioMessage(sock, buf, audioExt(audioInfo.mime), audioInfo.seconds);
     await sendAudioSticker(sock, msg.chat, session.stickerBuffer, session.isAnimated, audioMsg, session.ctx);
@@ -404,7 +419,7 @@ export default {
       if (vInfo.kind === 'video' && vInfo.seconds > MAX_DURATION) return msg.reply(`《✧》 El video no puede durar más de ${MAX_DURATION} segundos.`);
 
       await react(sock, msg, '⏳');
-      const data = await visualNode.download();
+      const data = await safeDownload(visualNode, vInfo);
       if (!data?.length) throw new Error('No pude descargar la imagen o el video.');
       const ctx = replyContext(visualNode, msg);
       const { webp, animated } = await visualToWebp(data, vInfo, effects);
@@ -412,7 +427,7 @@ export default {
 
       // Imagen/sticker + audio respondido en el mismo mensaje
       if (ownVisual && quotedAudio) {
-        const abuf = await quoted.download();
+        const abuf = await safeDownload(quoted, q);
         if (!abuf?.length) throw new Error('No pude descargar el audio respondido.');
         const audioMsg = await buildAudioMessage(sock, abuf, audioExt(q.mime), q.seconds);
         await sendAudioSticker(sock, msg.chat, stickerBuffer, animated, audioMsg, ctx);
