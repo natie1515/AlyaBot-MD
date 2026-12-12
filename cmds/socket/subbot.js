@@ -1,5 +1,5 @@
 import db from "#db"
-import makeWASocket, { Browsers, makeCacheableSignalKeyStore, fetchLatestBaileysVersion, DisconnectReason, jidDecode, useMultiFileAuthState } from 'baileys';
+import makeWASocket, { Browsers, makeCacheableSignalKeyStore, DisconnectReason, jidDecode, useMultiFileAuthState } from 'baileys';
 import NodeCache from 'node-cache';
 import handler from '#handler';
 import events from '#events';
@@ -88,13 +88,11 @@ export async function startSubBot(
 
   stopSubBot(id, true);
   const { state, saveCreds } = await useMultiFileAuthState(sessionFolder);
-  const { version } = await fetchLatestBaileysVersion();
 
   const msgStore = new Map();
   const msgLimit = 500;
   console.info = () => {};
   const clientes = makeWASocket({
-    version,
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
     browser: Browsers.windows('Chrome'),
