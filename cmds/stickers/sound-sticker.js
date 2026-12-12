@@ -1,10 +1,15 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { sendSoundSticker } from 'wa-sound-sticker';
 
-const handler = {
-  command: ['soundsticker', 'stikersonido', 'stickerconsonido', 'sonidosticker'],
+const react = async (msg, emoji) => {
+  try {
+    if (typeof msg.react === 'function') await msg.react(emoji);
+  } catch {}
+};
+
+export default {
+  command: ['stikersonido', 'soundsticker', 'stickerconsonido', 'sonidosticker'],
   category: 'stickers',
   description: 'Crea un sticker animado con el sonido de un video.',
   run: async ({ msg, sock }) => {
@@ -14,22 +19,25 @@ const handler = {
 
     const type = String(source.type || '').replace(/Message$/i, '').toLowerCase();
     if (type !== 'video') {
-      return msg.reply('Responde a un video con audio o envía un video con el comando *stikersonido*.\nEl video debe ser corto y tener pista de audio.');
+      return msg.reply('Responde a un video con audio y escribe *stikersonido*. También puedes enviar el video junto al comando.');
     }
 
     const media = source.content;
     if (!media?.mimetype || !String(media.mimetype).startsWith('video/')) {
-      return msg.reply('No pude reconocer el video. Intenta enviarlo como video normal, no como enlace.');
+      return msg.reply('No pude reconocer el video. Envíalo como video normal, no como enlace.');
     }
 
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nekora-sound-sticker-'));
     const input = path.join(dir, 'source-video');
     try {
-      await msg.react?.('⏳').catch(() => {});
+      await react(msg, '⏳');
       const buffer = await sock.downloadMediaMessage({ content: media, type: source.type });
       if (!buffer?.length) throw new Error('No se pudo descargar el video.');
       if (buffer.length > 30 * 1024 * 1024) throw new Error('El video supera el límite de 30 MB.');
       await fs.writeFile(input, buffer, { mode: 0o600 });
+
+      // Importación diferida: el comando se registra aunque el paquete aún no esté instalado.
+      const { sendSoundSticker } = await import('wa-sound-sticker');
       await sendSoundSticker(sock, msg.chat, {
         filePath: input,
         useVideoAudio: true,
@@ -38,14 +46,16 @@ const handler = {
         publisher: 'Nekora Bot',
         emojis: ['🔊']
       });
-      await msg.react?.('✅').catch(() => {});
+      await react(msg, '✅');
     } catch (error) {
-      await msg.react?.('❌').catch(() => {});
-      await msg.reply('No pude crear el sticker con sonido. Comprueba que el video tenga audio y que FFmpeg esté instalado.\n' + String(error?.message || error).slice(0, 250));
+      await react(msg, '❌');
+      const detail = String(error?.message || error);
+      const hint = detail.includes('wa-sound-sticker')
+        ? ' Falta instalar dependencias: ejecuta npm install.'
+        : ' Comprueba que FFmpeg y FFprobe estén instalados y que el video tenga audio.';
+      await msg.reply('No pude crear el sticker con sonido.' + hint + '\n' + detail.slice(0, 220));
     } finally {
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   }
 };
-
-export default handler;
