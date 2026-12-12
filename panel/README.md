@@ -1,46 +1,44 @@
-# Nekora Panel
+# Nekora Panel and WhatsApp Bot
 
-Nekora runs the WhatsApp bot and its web control panel in one Node.js process. The panel listens on `0.0.0.0:$PORT`, so use the port assigned by your hosting provider.
+The web panel and WhatsApp bot run in the same Node.js process. The panel binds to `0.0.0.0` and uses the `PORT` environment variable supplied by the hosting provider (default 3000). Do not try to override a managed host's assigned port from the web UI.
 
-## Environment
+## Hosting and public domain
 
-Configure these values in the host's environment panel (never commit real secrets):
+1. Deploy this repository with Node.js 25+ and run `npm install && npm start`.
+2. The hosting provider supplies the runtime port and public domain.
+3. Sign in as the administrator and open **Perfil → Administración → Dominio y servidor**.
+4. Leave the public URL empty to use the incoming HTTPS host detected behind the hosting proxy, or save the exact public URL such as `https://your-host.example` (include a public port only if the host requires it).
+5. The panel shows the actual listening port. To change it, change the `PORT` environment variable in the hosting dashboard and restart the service.
+6. In Google Cloud OAuth, register the exact redirect URI shown by the admin panel: `https://YOUR-PUBLIC-DOMAIN/auth/google/callback`.
 
-- `PORT`: supplied by the hosting provider (defaults to 3000).
-- `PANEL_BASE_URL`: public HTTPS origin, without a trailing slash.
-- `PANEL_ADMIN_EMAIL`: `danivelasco745@gmail.com`.
-- `SESSION_SECRET`: long random secret.
-- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: Google OAuth Web client.
-- `PAYPAL_MODE`: `sandbox` for tests or `live` for production.
-- `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_CURRENCY`: PayPal REST app credentials and currency.
+The Google OAuth client ID/secret and `SESSION_SECRET` are server environment secrets. The public domain can be configured from the admin panel; Google OAuth still requires the matching redirect URI to be registered in Google Cloud.
 
-Google OAuth redirect URI: `PANEL_BASE_URL/auth/google/callback`. The admin role is granted only to the verified Google account matching `PANEL_ADMIN_EMAIL`.
+## Environment variables
 
-## Start
+See [../.env.example](../.env.example). Never commit actual OAuth, PayPal or session secrets.
 
-Use Node.js 25+:
+## Local media storage
 
-```sh
-npm install
-npm start
-```
+Uploaded bot photos, banners and GIF files are stored under `data/uploads/` and served from this same Nekora server at `/uploads/<filename>`. Persist the `data/` directory on the hosting provider; otherwise uploaded media, panel accounts, tokens and payments may be lost when the instance is replaced.
 
-Open `PANEL_BASE_URL`. Keep persistent storage for `data/panel-data.json`, `data/uploads/`, `database.json`, and `Sessions/`.
+## Features
 
-## Panel features
-
-- Google login and administrator-only panel.
-- Five-step socket wizard: select Free or Premium, enter WhatsApp number, choose QR or 8-digit pairing, link, then configure the bot.
+- Google login; administrator access is restricted to the configured admin email.
+- Five-step socket wizard: Free/Premium, phone number, QR or Premium 8-digit pairing, connection and bot configuration.
 - Free sockets are limited to three per account; 8-digit pairing and full customization require Premium.
-- Bot images upload to `data/uploads/` and are served from this same server/domain at `/uploads/<file>`.
-- Premium bot owner can customize only their own socket. They do not receive the global bot owner's command permissions.
-- Admin can configure PayPal sandbox/live credentials, currency and plan prices, and generate single-use Premium tokens.
-- PayPal Orders/Capture is performed server-side; Premium is activated only after a completed capture is verified against the signed-in account, order, amount and currency.
-- WhatsApp commands: `#tokenpremium [cantidad] [días]` (global owner only) and `#redeempremium NEKO-TOKEN`.
+- Premium bot Owner can customize only their own socket and does not receive global Owner permissions.
+- Admin configures PayPal sandbox/live credentials, currency, prices and one-time Premium tokens.
+- `#tokenpremium [cantidad] [días]` is restricted to the global bot Owner; users redeem tokens with `#redeempremium NEKO-TOKEN`.
+- Android APK is a secure launcher for the same hosted web panel. On first launch, enter the HTTPS domain supplied by the hosting provider. Google sign-in is opened in Chrome Custom Tabs so Google's OAuth policy is respected.
+
+## Android APK
+
+GitHub Actions builds a debug APK from `android/` and publishes it as the `Nekora-Android-APK` workflow artifact. The APK does not contain a second copy of the server; it connects to the same web panel, so configure the hosting domain first.
 
 ## Production checklist
 
-1. Configure HTTPS, Google OAuth credentials and a strong `SESSION_SECRET`.
-2. Configure PayPal sandbox credentials and complete a test purchase before switching to live.
-3. Ensure the host provides persistent storage for the folders/files above.
-4. Test QR and pairing code, reconnect after restart, groups, media, and command permission boundaries on a test WhatsApp account before migrating production sessions.
+- Set HTTPS and a strong `SESSION_SECRET`.
+- Configure Google OAuth credentials and register the exact callback URI displayed in Admin.
+- Configure PayPal Sandbox and test a full purchase before switching to Live.
+- Use persistent storage for `data/`, `Sessions/` and `database.json`.
+- Test QR/code pairing, reconnection after restart, local media uploads, payment capture and Owner permission boundaries on a test WhatsApp account before production.
