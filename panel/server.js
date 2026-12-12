@@ -3,6 +3,10 @@ import { OAuth2Client } from 'google-auth-library';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import multer from 'multer';
+import db from '#db';
+import { startSubBot } from '#subs';
+import QRCode from 'qrcode';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -15,6 +19,11 @@ const BASE_URL = (process.env.PANEL_BASE_URL || '').replace(/\/$/, '');
 const oauth = GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET ? new OAuth2Client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, BASE_URL ? BASE_URL + '/auth/google/callback' : undefined) : null;
 const DATA_DIR = path.resolve('data');
 const DB_FILE = path.join(DATA_DIR, 'panel-data.json');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+app.use('/uploads', express.static(UPLOAD_DIR, { fallthrough: false, maxAge: '7d' }));
+const panelSessions = new Map();
+const upload = multer({ storage: multer.diskStorage({ destination: (_req, _file, cb) => cb(null, UPLOAD_DIR), filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname).toLowerCase()) }), limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, /^image\\/(png|jpeg|webp|gif)$/.test(file.mimetype)) });
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const readDB = () => {
   try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
@@ -75,7 +84,91 @@ app.get('/api/me', requireAuth, (req, res) => {
   const user = data.users[req.user.email];
   res.json({ user: { ...user, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots: global.conns?.length || 0, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
 });
+
+const normalizePhone = value => String(value || '').replace(/\\D/g, '');
+const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() > Date.now());
+app.post('/api/sockets/start', requireAuth, async (req, res) => {
+  try {
+    const { instance = 'free', phone, method = 'qr', ownerPhone, name, currency, prefix } = req.body || {};
+    const user = data.users[req.user.email];
+    const isPremium = premiumActive(user);
+    if (!['free', 'premium'].includes(instance)) return res.status(400).json({ error: 'Instancia inválida.' });
+    if (instance === 'premium' && !isPremium) return res.status(403).json({ error: 'Necesitas un plan Premium activo.' });
+    if (instance === 'free' && method !== 'qr') return res.status(403).json({ error: 'El código de 8 dígitos está reservado para Premium.' });
+    const phoneNumber = normalizePhone(phone);
+    const ownerJid = normalizePhone(ownerPhone);
+    if (phoneNumber.length < 8 || phoneNumber.length > 15) return res.status(400).json({ error: 'Introduce un número internacional válido.' });
+    if (ownerJid.length < 8 || ownerJid.length > 15) return res.status(400).json({ error: 'Configura el número del Owner de este bot.' });
+    const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
+    const freeCount = owned.filter(s => s.instance === 'free').length;
+    if (instance === 'free' && freeCount >= 3) return res.status(403).json({ error: 'Has alcanzado el límite de 3 sockets gratuitos.' });
+    if (owned.some(s => s.phone === phoneNumber)) return res.status(409).json({ error: 'Ese número ya está registrado en tu cuenta.' });
+    const socketId = crypto.randomUUID();
+    const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid + '@s.whatsapp.net', instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
+    data.socketRecords ||= {};
+    data.socketRecords[socketId] = record;
+    save();
+    const state = { status: 'starting', qrDataUrl: null, pairingCode: null, error: null };
+    panelSessions.set(socketId, state);
+    const onPairing = async event => {
+      if (event.error) { state.status = 'error'; state.error = event.error; }
+      else if (event.method === 'qr') { state.status = 'waiting_qr'; state.qrDataUrl = await QRCode.toDataURL(event.qr, { width: 320, margin: 2 }); }
+      else { state.status = 'waiting_code'; state.pairingCode = event.code; }
+    };
+    const client = await startSubBot(null, null, '', method === 'code', phoneNumber, '', false, { socketId, ownerEmail: req.user.email, ownerJid: record.ownerJid, tier: instance, config: record.config, onPairing });
+    state.client = client;
+    res.json({ socketId, status: state.status, message: 'Solicitud de vinculación iniciada.' });
+  } catch (error) {
+    console.error('[panel socket start]', error?.stack || error);
+    res.status(500).json({ error: 'No se pudo iniciar la vinculación. Revisa los logs del servidor.' });
+  }
+});
+app.get('/api/sockets/:id/status', requireAuth, (req, res) => {
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
+  const state = panelSessions.get(req.params.id) || {};
+  const client = (global.conns || []).find(c => c.panelSocketId === req.params.id);
+  if (client?.isInit) { record.status = 'online'; state.status = 'online'; record.whatsappJid = client.userId + '@s.whatsapp.net'; }
+  save();
+  res.json({ id: record.id, status: state.status || record.status, qrDataUrl: state.qrDataUrl || null, pairingCode: state.pairingCode || null, error: state.error || null, phone: record.phone, instance: record.instance });
+});
 app.get('/api/sockets', requireAuth, (req, res) => {
+  const sockets = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted').map(s => {
+    const client = (global.conns || []).find(c => c.panelSocketId === s.id);
+    return { ...s, status: client?.isInit ? 'online' : (panelSessions.get(s.id)?.status || s.status), config: undefined };
+  });
+  res.json({ sockets });
+});
+app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
+  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) return res.status(403).json({ error: 'La personalización requiere Socket Premium activo.' });
+  const { name, currency, prefix, banner } = req.body || {};
+  const config = record.config || {};
+  if (name !== undefined) config.name = String(name).slice(0, 40);
+  if (currency !== undefined) config.currency = String(currency).slice(0, 16);
+  if (prefix !== undefined) config.prefix = String(prefix).slice(0, 8);
+  if (banner !== undefined && String(banner).startsWith('/uploads/')) config.banner = String(banner);
+  record.config = config;
+  const client = (global.conns || []).find(c => c.panelSocketId === record.id);
+  if (client?.user?.id) {
+    const jid = client.user.id.split(':')[0] + '@s.whatsapp.net';
+    for (const [key, value] of Object.entries({ namebot2: config.name, currency: config.currency, prefijo: config.prefix, banner: config.banner })) if (value) db.updateSettings(jid, key, value);
+  }
+  save(); res.json({ ok: true, config });
+});
+app.post('/api/sockets/:id/banner', requireAuth, upload.single('image'), (req, res) => {
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email) { if (req.file) fs.unlinkSync(req.file.path); return res.status(404).json({ error: 'Socket no encontrado.' }); }
+  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) { if (req.file) fs.unlinkSync(req.file.path); return res.status(403).json({ error: 'Solo Premium puede personalizar la imagen.' }); }
+  if (!req.file) return res.status(400).json({ error: 'Sube una imagen PNG, JPG, WEBP o GIF de máximo 5 MB.' });
+  const localUrl = '/uploads/' + req.file.filename;
+  record.config ||= {}; record.config.banner = localUrl; save();
+  res.json({ ok: true, url: localUrl, absoluteUrl: BASE_URL ? BASE_URL + localUrl : localUrl });
+});
+
+/* legacy socket listing replaced by account-scoped panel records */
+app.get('/api/sockets-legacy', requireAuth, (req, res) => {
   const sockets = (global.conns || []).map(c => ({ id: c.userId || c.user?.id || 'unknown', status: c.isInit ? 'online' : 'connecting', premium: Boolean(data.users[req.user.email]?.plan === 'premium') }));
   res.json({ sockets });
 });
