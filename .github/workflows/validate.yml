@@ -1,0 +1,16 @@
+name: Validate AlyaBot
+on:
+  push:
+    branches: [main, panel-google-paypal-baileys72]
+  pull_request:
+    branches: [main]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 25
+      - run: npm install --ignore-scripts
+      - run: node --check index.js && node --check handler.js && node --check panel/server.js && node --check cmds/owner/tokenpremium.js && node --check cmds/premium/redeempremium.js
