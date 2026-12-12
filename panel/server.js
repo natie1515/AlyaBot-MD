@@ -93,7 +93,7 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '32kb' }));
 app.use(express.static(path.resolve('panel/public')));
 const cleanUsername = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 24);
-const validEmail = value => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(value || '')) && String(value).length <= 254;
+const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim()) && String(value || '').trim().length <= 254;
 const findUserByLogin = value => { const login = String(value || '').trim().toLowerCase(); return Object.values(data.users).find(u => u.email?.toLowerCase() === login || u.username?.toLowerCase() === login); };
 const authSession = (res, email) => { const payload = b64({ email, exp: Date.now() + 7 * 86400000 }); cookie(res, payload + '.' + sign(payload)); };
 const sendAccountMail = async ({ to, subject, title, intro, button, url, footer }) => {
@@ -201,7 +201,7 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     const isPremium = premiumActive(user);
     if (!['free', 'premium'].includes(instance)) return res.status(400).json({ error: 'Instancia inválida.' });
     if (instance === 'premium' && !isPremium) return res.status(403).json({ error: 'Necesitas un plan Premium activo.' });
-    if (instance === 'free' && method !== 'qr') return res.status(403).json({ error: 'El código de 8 dígitos está reservado para Premium.' });
+    if (method !== 'qr' && method !== 'code') return res.status(400).json({ error: 'Método de vinculación inválido.' });
     const phoneNumber = normalizePhone(phone);
     const ownerJid = normalizePhone(ownerPhone);
     if (phoneNumber.length < 8 || phoneNumber.length > 15) return res.status(400).json({ error: 'Introduce un número internacional válido.' });
