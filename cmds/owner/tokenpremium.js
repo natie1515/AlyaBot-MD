@@ -25,7 +25,7 @@ export default {
     data.tokens ||= {};
     const codes = [];
     for (let i = 0; i < count; i++) {
-      const code = 'ALYA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+      const code = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
       data.tokens[code] = { code, durationDays, createdAt: new Date().toISOString(), createdBy: msg.sender, usedBy: null };
       codes.push(code);
     }
