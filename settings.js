@@ -20,7 +20,7 @@ global.panelPort = Number(process.env.PORT || process.env.SERVER_PORT || 25747)
 global.APIs = {
   mitzuki: {
     url: 'https://api.mitzuki.xyz',
-    key: process.env.MITZUKI_API_KEY || ''
+    key: process.env.MITZUKI_API_KEY || 'Senko'
   }
 }
 
