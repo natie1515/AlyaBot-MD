@@ -27,7 +27,7 @@ const upload = multer({ storage: multer.diskStorage({ destination: (_req, _file,
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const readDB = () => {
   try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
-  catch { return { users: {}, tokens: {}, payments: [], settings: { paypalMode: process.env.PAYPAL_MODE || 'sandbox', paypalClientId: process.env.PAYPAL_CLIENT_ID || '', paypalClientSecret: process.env.PAYPAL_CLIENT_SECRET || '', currency: process.env.PAYPAL_CURRENCY || 'USD', prices: { month: '2.55', twoMonths: '4.80', year: '27.38' } } }; }
+  catch { return { users: {}, tokens: {}, payments: [], socketRecords: {}, settings: { paypalMode: process.env.PAYPAL_MODE || 'sandbox', paypalClientId: process.env.PAYPAL_CLIENT_ID || '', paypalClientSecret: process.env.PAYPAL_CLIENT_SECRET || '', currency: process.env.PAYPAL_CURRENCY || 'USD', prices: { month: '2.55', twoMonths: '4.80', year: '27.38' } } }; }
 };
 let data = readDB();
 const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(tmp, DB_FILE); };
@@ -49,7 +49,7 @@ const requireAdmin = (req, res, next) => { if (req.user?.email?.toLowerCase() !=
 
 app.use(express.json({ limit: '32kb' }));
 app.use(express.static(path.resolve('panel/public')));
-app.get('/health', (_req, res) => res.json({ ok: true, service: 'AlyaBot Panel', port: PORT }));
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'Nekora Panel', port: PORT }));
 app.get('/auth/google', (_req, res) => {
   if (!oauth || !SESSION_SECRET || !BASE_URL) return res.status(503).send('Configura GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET y PANEL_BASE_URL.');
   const state = crypto.randomBytes(24).toString('hex');
@@ -190,7 +190,7 @@ app.post('/api/admin/tokens', requireAuth, requireAdmin, (req, res) => {
   const durationDays = Math.min(3650, Math.max(1, Number(req.body?.durationDays) || 30));
   const generated = [];
   for (let i = 0; i < count; i++) {
-    const code = 'ALYA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    const code = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
     data.tokens[code] = { code, durationDays, createdAt: new Date().toISOString(), createdBy: req.user.email, usedBy: null };
     generated.push(code);
   }
@@ -206,4 +206,4 @@ app.post('/api/tokens/redeem', requireAuth, (req, res) => {
 });
 app.get('/api/admin/config-status', requireAuth, requireAdmin, (_req, res) => res.json({ googleConfigured: Boolean(oauth), sessionSecretConfigured: Boolean(SESSION_SECRET), paypalConfigured: Boolean(data.settings.paypalClientId && data.settings.paypalClientSecret), baseUrlConfigured: Boolean(BASE_URL) }));
 app.get('*', (_req, res) => res.sendFile(path.resolve('panel/public/index.html')));
-app.listen(PORT, HOST, () => console.log('[PANEL] AlyaBot disponible en http://' + HOST + ':' + PORT));
+app.listen(PORT, HOST, () => console.log('[PANEL] Nekora disponible en http://' + HOST + ':' + PORT));
