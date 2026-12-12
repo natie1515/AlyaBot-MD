@@ -41,7 +41,10 @@ export default {
       return msg.reply('《✤》 Ingresa el enlace para invitar al bot a tu grupo.')
     }
 
-    const isOficialBot = botId === global?.sock ? global?.sock?.user?.id?.split(':')[0] + '@s.whatsapp.net' : ''
+    const oficialId = global?.sock?.user?.id
+      ? global.sock.user.id.split(':')[0] + '@s.whatsapp.net'
+      : '';
+    const isOficialBot = Boolean(oficialId) && botId === oficialId;
     const isPremiumBot = botSettings?.botprem === 1
     const isModBot = botSettings?.botmod === 1
 
