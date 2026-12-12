@@ -205,6 +205,62 @@ app.post('/api/tokens/redeem', requireAuth, (req, res) => {
   const user = data.users[req.user.email]; user.plan = 'premium'; user.premiumUntil = new Date(Date.now() + token.durationDays * 86400000).toISOString();
   save(); res.json({ ok: true, plan: user.plan, premiumUntil: user.premiumUntil });
 });
+
+async function paypalAccessToken() {
+  const { paypalMode, paypalClientId, paypalClientSecret } = data.settings;
+  if (!paypalClientId || !paypalClientSecret) throw new Error('El administrador debe configurar las credenciales de PayPal.');
+  const origin = paypalMode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+  const auth = Buffer.from(paypalClientId + ':' + paypalClientSecret).toString('base64');
+  const response = await fetch(origin + '/v1/oauth2/token', { method: 'POST', headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials' });
+  const result = await response.json();
+  if (!response.ok || !result.access_token) throw new Error('No se pudo autenticar con PayPal.');
+  return { token: result.access_token, origin };
+}
+app.post('/api/paypal/create-order', requireAuth, async (req, res) => {
+  try {
+    data = readDB();
+    const plan = String(req.body?.plan || '');
+    const plans = { month: 30, twoMonths: 60, year: 365 };
+    const amount = data.settings.prices?.[plan];
+    if (!plans[plan] || !amount || Number(amount) <= 0) return res.status(400).json({ error: 'Plan inválido.' });
+    if (!BASE_URL.startsWith('https://')) return res.status(503).json({ error: 'Configura PANEL_BASE_URL con HTTPS para activar PayPal.' });
+    const { token, origin } = await paypalAccessToken();
+    const response = await fetch(origin + '/v2/checkout/orders', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ intent: 'CAPTURE', purchase_units: [{ reference_id: plan, custom_id: req.user.email, description: 'Nekora Premium - ' + plan, amount: { currency_code: data.settings.currency || 'USD', value: Number(amount).toFixed(2) } }], application_context: { brand_name: 'Nekora', user_action: 'PAY_NOW', return_url: BASE_URL + '/home?paypal_plan=' + encodeURIComponent(plan), cancel_url: BASE_URL + '/home?paypal_cancel=1' } }) });
+    const order = await response.json();
+    if (!response.ok || !order.id) return res.status(502).json({ error: 'PayPal no pudo crear la orden.' });
+    data.payments ||= [];
+    data.payments.push({ orderId: order.id, email: req.user.email, plan, amount: Number(amount).toFixed(2), currency: data.settings.currency || 'USD', status: 'created', createdAt: new Date().toISOString() });
+    save();
+    const approval = order.links?.find(link => link.rel === 'approve')?.href;
+    if (!approval) return res.status(502).json({ error: 'PayPal no devolvió el enlace de aprobación.' });
+    res.json({ orderId: order.id, approvalUrl: approval });
+  } catch (error) { console.error('[PayPal create]', error.message); res.status(502).json({ error: error.message || 'No se pudo iniciar el pago.' }); }
+});
+app.post('/api/paypal/capture-order', requireAuth, async (req, res) => {
+  try {
+    data = readDB();
+    const orderId = String(req.body?.orderId || '').trim();
+    const plan = String(req.body?.plan || '');
+    const payment = (data.payments || []).find(item => item.orderId === orderId && item.email === req.user.email && item.plan === plan);
+    const durations = { month: 30, twoMonths: 60, year: 365 };
+    if (!payment || !durations[plan]) return res.status(404).json({ error: 'Orden de PayPal no encontrada para esta cuenta.' });
+    if (payment.status === 'completed') return res.json({ ok: true, premiumUntil: data.users[req.user.email]?.premiumUntil });
+    const { token, origin } = await paypalAccessToken();
+    const response = await fetch(origin + '/v2/checkout/orders/' + encodeURIComponent(orderId) + '/capture', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' });
+    const result = await response.json();
+    const unit = result.purchase_units?.[0];
+    const capture = unit?.payments?.captures?.[0];
+    if (!response.ok || result.status !== 'COMPLETED' || unit?.custom_id !== req.user.email || capture?.status !== 'COMPLETED' || capture?.amount?.currency_code !== payment.currency || Number(capture?.amount?.value) !== Number(payment.amount)) return res.status(402).json({ error: 'PayPal no confirmó un pago válido.' });
+    const user = data.users[req.user.email];
+    const previous = Date.parse(user.premiumUntil || '') || 0;
+    const until = Math.max(Date.now(), previous) + durations[plan] * 86400000;
+    user.plan = 'premium'; user.premiumUntil = new Date(until).toISOString();
+    payment.status = 'completed'; payment.captureId = capture.id; payment.paidAt = new Date().toISOString();
+    save();
+    res.json({ ok: true, premiumUntil: user.premiumUntil });
+  } catch (error) { console.error('[PayPal capture]', error.message); res.status(502).json({ error: error.message || 'No se pudo confirmar el pago.' }); }
+});
+
 app.get('/api/admin/config-status', requireAuth, requireAdmin, (_req, res) => res.json({ googleConfigured: Boolean(oauth), sessionSecretConfigured: Boolean(SESSION_SECRET), paypalConfigured: Boolean(data.settings.paypalClientId && data.settings.paypalClientSecret), baseUrlConfigured: Boolean(BASE_URL) }));
 app.get('*', (_req, res) => res.sendFile(path.resolve('panel/public/index.html')));
 app.listen(PORT, HOST, () => console.log('[PANEL] Nekora disponible en http://' + HOST + ':' + PORT));
