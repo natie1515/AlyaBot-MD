@@ -1,4 +1,4 @@
-name: Validate AlyaBot
+name: Validate Nekora
 on:
   push:
     branches: [main, panel-google-paypal-baileys72]
