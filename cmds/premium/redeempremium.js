@@ -23,7 +23,9 @@ export default {
     const data = load();
     const token = data.tokens?.[code];
     if (!token || token.usedBy) return msg.reply('✖ Token inválido o ya utilizado.');
-    const until = Date.now() + Number(token.durationDays || 30) * 86400000;
+    const currentUser = db.getUser(msg.sender);
+    const previous = Number(currentUser?.premiumUntil || 0);
+    const until = Math.max(Date.now(), previous) + Number(token.durationDays || 30) * 86400000;
     token.usedBy = msg.sender;
     token.usedAt = new Date().toISOString();
     await db.updateUser(msg.sender, 'plan', 'premium');
