@@ -98,13 +98,13 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     const phoneNumber = normalizePhone(phone);
     const ownerJid = normalizePhone(ownerPhone);
     if (phoneNumber.length < 8 || phoneNumber.length > 15) return res.status(400).json({ error: 'Introduce un número internacional válido.' });
-    if (ownerJid.length < 8 || ownerJid.length > 15) return res.status(400).json({ error: 'Configura el número del Owner de este bot.' });
+    if (ownerJid && (ownerJid.length < 8 || ownerJid.length > 15)) return res.status(400).json({ error: 'Número de Owner inválido.' });
     const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
     const freeCount = owned.filter(s => s.instance === 'free').length;
     if (instance === 'free' && freeCount >= 3) return res.status(403).json({ error: 'Has alcanzado el límite de 3 sockets gratuitos.' });
     if (owned.some(s => s.phone === phoneNumber)) return res.status(409).json({ error: 'Ese número ya está registrado en tu cuenta.' });
     const socketId = crypto.randomUUID();
-    const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid + '@s.whatsapp.net', instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
+    const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid ? ownerJid + '@s.whatsapp.net' : null, instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
     data.socketRecords ||= {};
     data.socketRecords[socketId] = record;
     save();
@@ -143,7 +143,8 @@ app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
   const record = data.socketRecords?.[req.params.id];
   if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
   if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) return res.status(403).json({ error: 'La personalización requiere Socket Premium activo.' });
-  const { name, currency, prefix, banner } = req.body || {};
+  const { name, currency, prefix, banner, ownerPhone } = req.body || {};
+  if (ownerPhone !== undefined) { const owner = normalizePhone(ownerPhone); if (owner.length < 8 || owner.length > 15) return res.status(400).json({ error: 'Número de Owner inválido.' }); record.ownerJid = owner + '@s.whatsapp.net'; }
   const config = record.config || {};
   if (name !== undefined) config.name = String(name).slice(0, 40);
   if (currency !== undefined) config.currency = String(currency).slice(0, 16);
@@ -153,6 +154,7 @@ app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
   const client = (global.conns || []).find(c => c.panelSocketId === record.id);
   if (client?.user?.id) {
     const jid = client.user.id.split(':')[0] + '@s.whatsapp.net';
+    if (record.ownerJid) db.updateSettings(jid, 'owner', record.ownerJid);
     for (const [key, value] of Object.entries({ namebot2: config.name, currency: config.currency, prefijo: config.prefix, banner: config.banner })) if (value) db.updateSettings(jid, key, value);
   }
   save(); res.json({ ok: true, config });
