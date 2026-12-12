@@ -75,9 +75,9 @@ Object.assign(data.settings, {
 const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(tmp, DB_FILE); };
 const b64 = v => Buffer.from(JSON.stringify(v)).toString('base64url');
 const sign = v => crypto.createHmac('sha256', SESSION_SECRET || 'missing-session-secret').update(v).digest('base64url');
-const cookie = (res, value) => res.setHeader('Set-Cookie', 'stellar_session=' + value + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800');
+const cookie = (res, value) => res.setHeader('Set-Cookie', 'alya_session=' + value + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800');
 const getSession = req => {
-  const raw = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('stellar_session='))?.slice(16);
+  const raw = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('alya_session='))?.slice(13);
   if (!raw) return null;
   const [payload, signature] = raw.split('.');
   if (!payload || !signature || !SESSION_SECRET) return null;
@@ -146,7 +146,7 @@ app.get('/auth/google', (req, res) => {
   if (!oauth || !SESSION_SECRET || !baseUrl.startsWith('https://')) return res.status(503).send('Configura Google OAuth, SESSION_SECRET y un dominio HTTPS público en Administración o en el hosting.');
   const state = crypto.randomBytes(24).toString('hex');
   const signedState = state + '.' + sign(state);
-  const cookies = ['stellar_oauth=' + signedState + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600'];
+  const cookies = ['alya_oauth=' + signedState + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600'];
   const challenge = String(req.query.c || '');
   if (req.query.app === '1' && /^[A-Za-z0-9_-]{43}$/.test(challenge)) cookies.push('nekora_app=' + challenge + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
   res.setHeader('Set-Cookie', cookies);
@@ -156,7 +156,7 @@ app.get('/auth/google/callback', async (req, res) => {
   try {
 
     const oauth = createOAuth(publicBaseUrl(req));
-    const saved = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('stellar_oauth='))?.slice(14) || '';
+    const saved = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('alya_oauth='))?.slice(11) || '';
     const [state, signature] = saved.split('.');
     if (!state || state !== req.query.state || signature !== sign(state)) return res.status(400).send('Estado OAuth inválido.');
     if (!oauth) return res.status(503).send('Google OAuth no está configurado.');
@@ -175,17 +175,17 @@ app.get('/auth/google/callback', async (req, res) => {
     if (/^[A-Za-z0-9_-]{43}$/.test(appChallenge)) {
       const code = crypto.randomBytes(32).toString('base64url');
       appCodes.set(code, { email, challenge: appChallenge, exp: Date.now() + 120000 });
-      res.setHeader('Set-Cookie', ['stellar_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0', 'nekora_app=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0']);
+      res.setHeader('Set-Cookie', ['alya_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0', 'nekora_app=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0']);
       const link = 'nekora://auth?code=' + code;
       return res.type('html').send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Volver a Nekora</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#07070a;color:#fff;font-family:system-ui,sans-serif;text-align:center"><div style="padding:24px"><h2>Sesión verificada</h2><p style="color:#9a96a8">Volviendo a la app Nekora…</p><a href="' + link + '" style="display:inline-block;margin-top:14px;padding:15px 26px;border-radius:18px;background:#8b5cf6;color:#fff;text-decoration:none;font-weight:700">Abrir Nekora</a></div><script>setTimeout(function(){location.href=' + JSON.stringify(link) + '},250)</script></body>');
     }
     const payload = b64({ email, exp: Date.now() + 7 * 86400000 });
     cookie(res, payload + '.' + sign(payload));
-    res.setHeader('Set-Cookie', ['stellar_session=' + payload + '.' + sign(payload) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800', 'stellar_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0']);
+    res.setHeader('Set-Cookie', ['alya_session=' + payload + '.' + sign(payload) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800', 'alya_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0']);
     res.redirect('/home');
   } catch (e) { console.error('[panel oauth]', e.message); res.status(400).send('No se pudo completar el inicio de sesión con Google.'); }
 });
-app.post('/auth/logout', (_req, res) => { res.setHeader('Set-Cookie', 'stellar_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'); res.json({ ok: true }); });
+app.post('/auth/logout', (_req, res) => { res.setHeader('Set-Cookie', 'alya_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'); res.json({ ok: true }); });
 app.get('/api/me', requireAuth, (req, res) => {
   data = readDB();
   const user = data.users[req.user.email];

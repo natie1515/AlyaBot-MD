@@ -4,14 +4,32 @@ import { fileURLToPath } from 'url'
 
 global.owner = ['5492916450307']
 
-/*  ⚠︎ INFORMATION ⚠︎
-Esta key solo está disponible en *cafirexos.com*.  
-Si intentas usarla en otros hosts, no funcionará.  
-Para acceder a la API en otro host, debes crear una cuenta en api.stellarwa.xyz y adquirir un plan Premium. */
+/* API usada por los demás comandos (IA, NSFW, gacha, etc.). Los descargadores usan global.APIs (abajo). */
 
 global.api = {
   url: 'https://api.stellarwa.xyz',
   key: 'NekoWare@Stellar' 
+}
+
+global.APIs = {
+  MelodyApi: {
+    url: process.env.MELODIA_API_URL || 'https://api.melodiaauris.qzz.io',
+    key: process.env.MELODIA_API_KEY || ''
+  },
+  yupra: { url: 'https://api.yupra.my.id', key: null },
+  delirius: { url: 'https://api.delirius.store', key: null },
+  siputzx: { url: 'https://api.siputzx.my.id', key: null }
+}
+global.APIs.melodia = global.APIs.MelodyApi
+global.APIs.MelodiaApi = global.APIs.MelodyApi
+
+global.downloadProgress = {
+  enabled: true,
+  style: 'blocks',
+  width: 16,
+  updateMs: 2200,
+  minBytes: 512 * 1024,
+  maxRawBytes: 120 * 1024 * 1024
 }
 
 global.msgglobal = '《✧》 Se encontró un error en este comando, intenta mas tarde.\n> ✿ Si el error persiste, reportalo con el comando *#report*.'

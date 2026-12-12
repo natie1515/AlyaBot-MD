@@ -14,7 +14,7 @@ export default {
       const banner = botSettings.banner || '';
       const owner = botSettings.owner || '';
       const links = botSettings.link || '';
-      const link = `https://stellarwa.xyz/home`
+      const link = `https://github.com/natie1515/AlyaBot-MD`
 
       const oficialId = global?.sock
         ? global.sock.user.id.split(':')[0] + '@s.whatsapp.net'
@@ -167,7 +167,7 @@ ${String.fromCharCode(8206).repeat(4000)}`;
             'canonical-url': link,
             'matched-text': link,
             title: botname,
-            description: `${botname2}, Built With 🤍 By Stellar`,
+            description: `${botname2}, Built With 🤍`,
             jpegThumbnail: imageMessage?.jpegThumbnail
               ? Buffer.from(imageMessage.jpegThumbnail)
               : undefined,

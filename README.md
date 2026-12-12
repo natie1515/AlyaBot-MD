@@ -1,8 +1,8 @@
 > [!NOTE]
-> **Este proyecto está en constante evolución. Estamos comprometidos en ofrecer a nuestra comunidad un Bot increíble. Te invitamos a instalarlo y para estar al tanto de todas las novedades. [¡Únete a nuestro canal oficial!](https://stellarwa.xyz/channel)**
+> **Este proyecto está en constante evolución. Estamos comprometidos en ofrecer a nuestra comunidad un Bot increíble. Te invitamos a instalarlo y para estar al tanto de todas las novedades.**
 
 <p align="center"> 
-<img src="https://cdn.stellarwa.xyz/kyUfprPd.jpeg" alt="AlyaBot-MD" style="width: 75%; height: auto; max-width: 100px;">
+<img src="https://github.com/natie1515.png" alt="AlyaBot-MD" style="width: 75%; height: auto; max-width: 100px;">
 
 <p align="center"> 
 <a href="#"><img title="AlyaBot-MD" src="https://img.shields.io/badge/¡Disfruta de un Bot totalmente gratuito, con múltiples funciones y de código abierto! -purple?colorA=%239b33b0&colorB=%231c007b&style=for-the-badge"></a> 
@@ -151,27 +151,6 @@ cd && cd AlyaBot-MD && rm -rf Sessions/Owner && npm start
 ### Patrocinadores del Proyecto
 
 <details>
-<summary><strong>🪼 Stellar</strong> — API</summary>
-
-<div align="center">
-  <a href="https://api.stellarwa.xyz">
-    <img src="https://api.stellarwa.xyz/favicon.ico" alt="Logo" height="125px">
-  </a>
-</div>
-
-### 🪈 Enlaces Principales
-| Servicio | Enlace |
-|------------|-----------|
-| Dashboard | [Abrir](https://api.stellarwa.xyz) |
-| Shop | [Abrir](https://api.stellarwa.xyz/store) 
-| Ticket | [Visitar](https://api.stellarwa.xyz/ticket)
-| ChangeLog | [Visitar](https://api.stellarwa.xyz/changelog)  
-| Estado de Servicios | [Ver](https://api.stellarwa.xyz/stats) | 
-| Canal | [Abrir](https://stellarwa.xyz/channel/api) |
-
-</details>
-
-<details>
 <summary><strong>🪼  Cafirexos</strong> — Hosting</summary>
 
 <div align="center">
@@ -195,12 +174,12 @@ cd && cd AlyaBot-MD && rm -rf Sessions/Owner && npm start
 ---
 
 ### 🍋‍🟩 Colaboradores
-<a href="https://stellarwa.xyz/about">
+<a href="https://github.com/natie1515/AlyaBot-MD">
   <img src="https://contrib.rocks/image?repo=DevZyxlJs/AlyaBot-MD" />
 </a>
 
 ### 🫛 Agradecimientos
-[![Zam](https://github.com/AzamiJs.png?size=120)](https://stellarwa.xyz/about)
+[![Zam](https://github.com/AzamiJs.png?size=120)](https://github.com/natie1515/AlyaBot-MD)
 
 ### 👒 Propietario
-[![ZyxlJs](https://github.com/DevZyxlJs.png?size=120)](https://stellarwa.xyz/about) 
+[![ZyxlJs](https://github.com/DevZyxlJs.png?size=120)](https://github.com/natie1515/AlyaBot-MD) 
