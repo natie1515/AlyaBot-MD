@@ -11,7 +11,7 @@ await m.react('🕒')
   try {
     const isSpotifyUrl = /^https?:\/\//i.test(text) && /spotify\.com\//i.test(text)
      if (isSpotifyUrl) {
-      const mel = global.APIs.MelodyApi
+      const mel = {} /* MelodyApi eliminada (caída) */
       const response = await axios.get(`${mel.url}/download/spotify`, { params: { url: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 30_000 })
       const dl = response.data?.result
       if (dl) {
@@ -30,7 +30,7 @@ await m.react('🕒')
   try {
     const isSpotifyUrl = /^https?:\/\//i.test(text) && /spotify\.com\//i.test(text)
      if (!isSpotifyUrl) {
-     const mel = global.APIs.MelodyApi
+     const mel = {} /* MelodyApi eliminada (caída) */
      const response = await axios.get(`${mel.url}/download/playspotify`, { params: { q: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 35_000 })
      const out = response.data?.result
      const direct = out?.url

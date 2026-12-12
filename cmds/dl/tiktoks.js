@@ -9,7 +9,7 @@ await m.react('🕒')
 if (isUrl) {
  let response = null
  try {
- const mel = global.APIs.MelodyApi
+ const mel = {} /* MelodyApi eliminada (caída) */
  const api = await axios.get(`${mel.url}/download/tiktok`, { params: { url: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 25_000 })
  if (api.data?.status && api.data?.result) response = { source: 'melodia', result: api.data.result }
  } catch {}
@@ -49,7 +49,7 @@ await conn.sendMessage(m.chat, { video: { url: play }, caption }, { quoted: m })
 }} else {
  let response = null
  try {
- const mel = global.APIs.MelodyApi
+ const mel = {} /* MelodyApi eliminada (caída) */
  const api = await axios.get(`${mel.url}/search/tiktok`, { params: { q: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 25_000 })
  if (api.data?.status && Array.isArray(api.data?.result)) response = { source: 'melodia', result: api.data.result }
  } catch {}

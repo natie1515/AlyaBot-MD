@@ -27,7 +27,7 @@ function getGoogleImageSearch(query) {
 const apis = [`${global.APIs.delirius.url}/search/gimage?query=${encodeURIComponent(query)}`, `${global.APIs.siputzx.url}/api/images?query=${encodeURIComponent(query)}`]
 return { getAll: async () => {
 try {
-const mel = global.APIs.MelodyApi
+const mel = {} /* MelodyApi eliminada (caída) */
 const response = await axios.get(`${mel.url}/search/gimage`, { params: { q: query, limit: 20 }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 20_000 })
 const result = response.data?.result
 const urls = Array.isArray(result) ? result.map(item => item?.url || item?.image).filter(url => typeof url === 'string' && url.startsWith('http')) : []

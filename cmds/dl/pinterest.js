@@ -9,7 +9,7 @@ await m.react('🕒')
 if (text.includes("https://")) {
 let i = null
 try {
-const mel = global.APIs.MelodyApi
+const mel = {} /* MelodyApi eliminada (caída) */
 const response = await axios.get(`${mel.url}/download/pinterest`, { params: { url: args[0] }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 25_000 })
 const result = response.data?.result
 const media = Array.isArray(result?.media) ? result.media[0] : null
@@ -23,7 +23,7 @@ await conn.sendMessage(m.chat, { [isVideo ? "video" : "image"]: { url: i.downloa
 } else {
 let results = []
 try {
-const mel = global.APIs.MelodyApi
+const mel = {} /* MelodyApi eliminada (caída) */
 const response = await axios.get(`${mel.url}/search/pinterest`, { params: { q: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 20_000 })
 if (response.data?.status && Array.isArray(response.data.result)) results = response.data.result.map(item => ({ ...item, image_url: item.image_url || item.images_url }))
 } catch {}

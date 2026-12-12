@@ -20,7 +20,7 @@ const mediaAgent = url => url.protocol === 'https:' ? mediaHttpsAgent : mediaHtt
 const audioCache = createAudioCache({ root: process.env.OGURI_AUDIO_CACHE_PATH || path.join(process.cwd(), 'storage/audio-cache'), ttlMs: 24 * 60 * 60 * 1000 })
 
 function getMelodyApi() {
- const mel = global.APIs?.MelodyApi
+ const mel = null // MelodyApi eliminada (caída)
  const url = (typeof mel?.url === 'string' ? mel.url : '').trim().replace(/\/+$/, '')
  const key = (typeof mel?.key === 'string' ? mel.key : '').trim()
  if (!url) return null

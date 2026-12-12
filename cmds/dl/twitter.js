@@ -11,7 +11,7 @@ await m.react('🕒')
 
 let result = null
 try {
-const mel = global.APIs.MelodyApi
+const mel = {} /* MelodyApi eliminada (caída) */
 const response = await axios.get(`${mel.url}/download/twitter`, { params: { url: text }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 25_000 })
 const data = response.data?.result
 const direct = Array.isArray(data) ? (data[0]?.url || data[0]) : (data?.url || data)

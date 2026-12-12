@@ -10,7 +10,7 @@ await m.react('🕒')
 
 try {
 const endpoint = /(instagram\.com)/i.test(args[0]) ? '/download/aio' : '/download/facebook'
-const mel = global.APIs.MelodyApi
+const mel = {} /* MelodyApi eliminada (caída) */
 const response = await axios.get(`${mel.url}${endpoint}`, { params: { url: args[0] }, headers: mel.key ? { 'x-api-key': mel.key } : {}, timeout: 30_000 })
 const result = response.data?.result
 const candidates = [result?.video, result?.url, result?.media?.video_hd, result?.video_hd, result?.hd]

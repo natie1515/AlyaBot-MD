@@ -9,11 +9,11 @@ try {
 await m.react('🕒')
 let data
 try {
-const api = global.APIs.MelodyApi
-if (!api?.url || !api?.key) throw new Error('MelodiaAPI no configurada')
+const api = {} /* MelodyApi eliminada (caída) */
+if (!api?.url || !api?.key) throw new Error('API no disponible')
 const res = await fetch(`${api.url}/download/mediafire?url=${encodeURIComponent(text)}&apikey=${encodeURIComponent(api.key)}`)
 const json = await res.json()
-if (!res.ok || !json.status || !json.result?.filename || !json.result?.link) throw new Error(json.error || 'MelodiaAPI no disponible')
+if (!res.ok || !json.status || !json.result?.filename || !json.result?.link) throw new Error(json.error || 'API no disponible')
 data = json.result
 } catch {
 const res = await fetch(`${global.APIs.delirius.url}/download/mediafire?url=${encodeURIComponent(text)}`)
