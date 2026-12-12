@@ -239,6 +239,13 @@ try {
     await db.updateChatUser(msg.chat, msg.sender, 'stats', userStats.stats)
   }
 
+  const premiumCommands = new Set(['setbotname','setname','setbanner','setmenubanner','setbotcurrency','setbotlink','setlink','setbotowner','setbotprefix','setpfp','setusername','setstatus']);
+  if (premiumCommands.has(command) && !isOwner) {
+    const premiumUser = await db.getUser(sender);
+    const activePremium = premiumUser?.plan === 'premium' && Number(premiumUser.premiumUntil || 0) > Date.now();
+    if (!activePremium) return msg.reply('✦ Este comando es exclusivo de *AlyaBot Premium*.\nActiva Premium con #redeempremium TOKEN o desde la tienda del panel.');
+  }
+
   await cmdData.run({ msg, sock, args, command, usedPrefix, text, groupMetadata, participants, isAdmins, isBotAdmins, isOwner, __dirname: global.plugins[cmdData.pluginKey]?.dirname });
 } catch (error) {
   console.log(error)
