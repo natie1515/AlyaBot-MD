@@ -7,6 +7,8 @@ import multer from 'multer';
 import db from '#db';
 import { startSubBot } from '#subs';
 import QRCode from 'qrcode';
+import bcrypt from 'bcryptjs';
+import nodemailer from 'nodemailer';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -15,6 +17,12 @@ const ADMIN_EMAIL = (process.env.PANEL_ADMIN_EMAIL || 'danivelasco745@gmail.com'
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
 const SESSION_SECRET = process.env.SESSION_SECRET;
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
+const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASS = process.env.SMTP_PASS || '';
+const SMTP_FROM = process.env.SMTP_FROM || SMTP_USER;
+const authAttempts = new Map();
 const ENV_BASE_URL = (process.env.PANEL_BASE_URL || '').replace(/\/$/, '');
 const publicBaseUrl = req => {
   const configured = String(data.settings?.publicBaseUrl || ENV_BASE_URL || '').trim().replace(/\/$/, '');
@@ -40,6 +48,8 @@ const readDB = () => {
 };
 let data = readDB();
 data.settings ||= {};
+data.emailTokens ||= {};
+data.users ||= {};
 Object.assign(data.settings, {
   paypalMode: data.settings.paypalMode || process.env.PAYPAL_MODE || 'sandbox',
   paypalClientId: data.settings.paypalClientId || process.env.PAYPAL_CLIENT_ID || '',
@@ -62,12 +72,46 @@ const getSession = req => {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try { const session = JSON.parse(Buffer.from(payload, 'base64url').toString()); return session.exp > Date.now() ? session : null; } catch { return null; }
 };
-const requireAuth = (req, res, next) => { req.user = getSession(req); if (!req.user) return res.status(401).json({ error: 'Inicia sesión con Google.' }); next(); };
+const requireAuth = (req, res, next) => { req.user = getSession(req); if (!req.user) return res.status(401).json({ error: 'Inicia sesión con tu cuenta Nekora o Google.' }); next(); };
 const requireAdmin = (req, res, next) => { if (req.user?.email?.toLowerCase() !== ADMIN_EMAIL) return res.status(403).json({ error: 'Acceso exclusivo de administración.' }); next(); };
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '32kb' }));
 app.use(express.static(path.resolve('panel/public')));
+const cleanUsername = value => String(value || '').normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 24);
+const validEmail = value => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(value || '')) && String(value).length <= 254;
+const findUserByLogin = value => { const login = String(value || '').trim().toLowerCase(); return Object.values(data.users).find(u => u.email?.toLowerCase() === login || u.username?.toLowerCase() === login); };
+const authSession = (res, email) => { const payload = b64({ email, exp: Date.now() + 7 * 86400000 }); cookie(res, payload + '.' + sign(payload)); };
+const sendAccountMail = async ({ to, subject, title, intro, button, url, footer }) => {
+  if (!SMTP_USER || !SMTP_PASS) throw new Error('El correo no está configurado. Añade SMTP_USER y SMTP_PASS en las variables del hosting.');
+  const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: SMTP_PORT === 465, auth: { user: SMTP_USER, pass: SMTP_PASS } });
+  const html = '<!doctype html><html><body style="margin:0;background:#08070d;padding:32px 12px;font-family:Arial,sans-serif;color:#fff"><div style="max-width:560px;margin:auto;background:#111018;border:1px solid #30283e;border-radius:26px;overflow:hidden"><div style="padding:30px;background:linear-gradient(120deg,#31165b,#12101b);text-align:center"><div style="display:inline-block;background:linear-gradient(135deg,#a65aff,#6335d5);border-radius:16px;padding:12px 18px;font-size:22px;font-weight:bold">✦ NEKORA</div><h1 style="font-size:28px;margin:20px 0 0">' + title + '</h1></div><div style="padding:30px"><p style="font-size:16px;line-height:1.7;color:#d4d0dc">' + intro + '</p><p style="text-align:center;margin:30px 0"><a href="' + url + '" style="display:inline-block;background:linear-gradient(100deg,#a65aff,#7137e8);padding:16px 28px;border-radius:14px;color:#fff;text-decoration:none;font-weight:bold">' + button + '</a></p><p style="font-size:12px;line-height:1.7;color:#96909f">Si el botón no funciona, copia este enlace:<br><a style="color:#bd91ff;word-break:break-all" href="' + url + '">' + url + '</a></p><hr style="border:0;border-top:1px solid #30283e;margin:26px 0"><p style="font-size:12px;color:#8f8998">' + (footer || 'Equipo Nekora') + '</p></div></div></body></html>';
+  await transporter.sendMail({ from: SMTP_FROM || SMTP_USER, to, subject, text: title + '\\n\\n' + intro + '\\n' + url, html });
+};
+const throttleAuth = (req, res, next) => { const key = String(req.ip || req.socket.remoteAddress || 'unknown'); const now = Date.now(); const old = authAttempts.get(key) || { count: 0, reset: now + 900000 }; if (now > old.reset) { old.count = 0; old.reset = now + 900000; } old.count++; authAttempts.set(key, old); if (old.count > 30) return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos.' }); next(); };
+app.post('/auth/register', throttleAuth, async (req, res) => {
+  try {
+    if (!SESSION_SECRET) return res.status(503).json({ error: 'El administrador debe configurar SESSION_SECRET.' });
+    if (!SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: 'El administrador todavía no configuró el correo SMTP.' });
+    const username = cleanUsername(req.body?.username), email = String(req.body?.email || '').trim().toLowerCase(), password = String(req.body?.password || '');
+    if (username.length < 5) return res.status(400).json({ error: 'El usuario debe tener al menos 5 letras o números.' });
+    if (!validEmail(email)) return res.status(400).json({ error: 'Introduce un correo electrónico válido.' });
+    if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' });
+    if (data.users[email]) return res.status(409).json({ error: 'Ese correo ya tiene una cuenta. Inicia sesión o recupera tu contraseña.' });
+    if (Object.values(data.users).some(u => u.username?.toLowerCase() === username)) return res.status(409).json({ error: 'Ese nombre de usuario ya está ocupado.' });
+    const token = crypto.randomBytes(32).toString('hex'), tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    data.users[email] = { email, username, name: username, passwordHash: await bcrypt.hash(password, 12), emailVerified: false, createdAt: new Date().toISOString(), plan: 'free', tokens: 0 };
+    data.emailTokens[tokenHash] = { email, purpose: 'verify', expiresAt: Date.now() + 1800000 }; save();
+    const url = publicBaseUrl(req) + '/auth/verify?token=' + token;
+    try { await sendAccountMail({ to: email, subject: 'Confirma tu cuenta Nekora ✦', title: '¡Bienvenido a Nekora!', intro: 'Hola ' + username + ', confirma tu correo para activar tu cuenta. Este enlace caduca en 30 minutos.', button: 'Verificar mi cuenta', url, footer: 'Si no creaste esta cuenta, ignora este mensaje.' }); }
+    catch (mailError) { delete data.users[email]; delete data.emailTokens[tokenHash]; save(); throw mailError; }
+    res.status(201).json({ ok: true, message: 'Te enviamos un correo de confirmación. Revisa también spam.' });
+  } catch (e) { console.error('[register]', e.message); res.status(503).json({ error: e.message || 'No se pudo crear la cuenta.' }); }
+});
+app.get('/auth/verify', (req, res) => { const token = String(req.query.token || ''), hash = crypto.createHash('sha256').update(token).digest('hex'), item = data.emailTokens[hash]; if (!item || item.purpose !== 'verify' || item.expiresAt < Date.now()) return res.status(400).send('El enlace de confirmación no es válido o ha caducado.'); const user = data.users[item.email]; if (!user) return res.status(400).send('No encontramos la cuenta.'); user.emailVerified = true; user.verifiedAt = new Date().toISOString(); delete data.emailTokens[hash]; save(); authSession(res, item.email); res.redirect('/home?verified=1'); });
+app.post('/auth/login', throttleAuth, async (req, res) => { const user = findUserByLogin(req.body?.login); if (!user?.passwordHash) return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' }); if (!user.emailVerified) return res.status(403).json({ error: 'Primero confirma tu correo electrónico.' }); const ok = await bcrypt.compare(String(req.body?.password || ''), user.passwordHash); if (!ok) return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' }); user.lastLogin = new Date().toISOString(); save(); authSession(res, user.email); res.json({ ok: true }); });
+app.post('/auth/forgot', throttleAuth, async (req, res) => { const user = findUserByLogin(req.body?.login); const generic = 'Si existe una cuenta con esos datos, enviaremos un enlace de recuperación.'; if (!user) return res.json({ ok: true, message: generic }); if (!SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: 'El administrador todavía no configuró el correo SMTP.' }); const token = crypto.randomBytes(32).toString('hex'), hash = crypto.createHash('sha256').update(token).digest('hex'); data.emailTokens[hash] = { email: user.email, purpose: 'reset', expiresAt: Date.now() + 1800000 }; save(); try { const url = publicBaseUrl(req) + '/?reset=' + token; await sendAccountMail({ to: user.email, subject: 'Recupera tu contraseña Nekora', title: 'Restablece tu contraseña', intro: 'Recibimos una solicitud para cambiar la contraseña. El enlace es válido durante 30 minutos.', button: 'Crear nueva contraseña', url, footer: 'Si no solicitaste este cambio, ignora el mensaje.' }); } catch (e) { delete data.emailTokens[hash]; save(); console.error('[forgot]', e.message); return res.status(503).json({ error: 'No pudimos enviar el correo. Comprueba SMTP.' }); } res.json({ ok: true, message: generic }); });
+app.post('/auth/reset', throttleAuth, async (req, res) => { const token = String(req.body?.token || ''), password = String(req.body?.password || ''); if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' }); const hash = crypto.createHash('sha256').update(token).digest('hex'), item = data.emailTokens[hash]; if (!item || item.purpose !== 'reset' || item.expiresAt < Date.now()) return res.status(400).json({ error: 'El enlace no es válido o ha caducado.' }); const user = data.users[item.email]; if (!user) return res.status(400).json({ error: 'Cuenta no encontrada.' }); user.passwordHash = await bcrypt.hash(password, 12); user.passwordChangedAt = new Date().toISOString(); delete data.emailTokens[hash]; save(); res.json({ ok: true, message: 'Contraseña actualizada. Ya puedes iniciar sesión.' }); });
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'Nekora Panel', port: PORT }));
 app.get('/auth/google', (req, res) => {
   const baseUrl = publicBaseUrl(req);
@@ -93,6 +137,7 @@ app.get('/auth/google/callback', async (req, res) => {
     const email = p.email.toLowerCase();
     data.users[email] ||= { email, name: p.name || email, picture: p.picture || '', createdAt: new Date().toISOString(), plan: 'free', tokens: 0 };
     data.users[email].name = p.name || data.users[email].name;
+    data.users[email].emailVerified = true;
     data.users[email].picture = p.picture || data.users[email].picture;
     data.users[email].lastLogin = new Date().toISOString();
     save();
@@ -105,7 +150,7 @@ app.get('/auth/google/callback', async (req, res) => {
 app.post('/auth/logout', (_req, res) => { res.setHeader('Set-Cookie', 'stellar_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'); res.json({ ok: true }); });
 app.get('/api/me', requireAuth, (req, res) => {
   const user = data.users[req.user.email];
-  res.json({ user: { ...user, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots: global.conns?.length || 0, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
+  res.json({ user: { ...user, passwordHash: undefined, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots: global.conns?.length || 0, commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
 });
 
 const normalizePhone = value => String(value || '').replace(/\D/g, '');
