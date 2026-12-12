@@ -19,7 +19,7 @@ export default {
   description: 'Canjea un token Premium de un solo uso.',
   run: async ({ msg, args }) => {
     const code = String(args[0] || '').trim().toUpperCase();
-    if (!code) return msg.reply('Usa: #redeempremium ALYA-TOKEN');
+    if (!code) return msg.reply('Usa: #redeempremium NEKO-TOKEN');
     const data = load();
     const token = data.tokens?.[code];
     if (!token || token.usedBy) return msg.reply('✖ Token inválido o ya utilizado.');
