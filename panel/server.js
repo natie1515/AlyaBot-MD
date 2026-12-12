@@ -239,14 +239,14 @@ app.get('/api/sockets/:id/status', requireAuth, (req, res) => {
   const state = panelSessions.get(req.params.id) || {};
   const client = (global.conns || []).find(c => c.panelSocketId === req.params.id);
   if (client?.isInit) { record.status = 'online'; state.status = 'online'; record.whatsappJid = client.userId + '@s.whatsapp.net'; }
-  else if (record.status === 'online' || record.status === 'starting' || record.status === 'waiting_qr' || record.status === 'waiting_code') { record.status = 'disconnected'; state.status = 'disconnected'; state.qrDataUrl = null; state.pairingCode = null; }
+  else if (record.status === 'online') { record.status = 'disconnected'; state.status = 'disconnected'; state.qrDataUrl = null; state.pairingCode = null; }
   save();
   res.json({ id: record.id, status: state.status || record.status, qrDataUrl: state.qrDataUrl || null, pairingCode: state.pairingCode || null, error: state.error || null, phone: record.phone, instance: record.instance });
 });
 app.get('/api/sockets', requireAuth, (req, res) => {
   const sockets = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted').map(s => {
     const client = (global.conns || []).find(c => c.panelSocketId === s.id);
-    return { ...s, status: client?.isInit ? 'online' : (panelSessions.get(s.id)?.status || s.status), config: undefined };
+    return { ...s, status: client?.isInit ? 'online' : (panelSessions.get(s.id)?.status || (s.status === 'online' ? 'disconnected' : s.status)), config: s.instance === 'premium' ? (s.config || {}) : undefined };
   });
   res.json({ sockets });
 });
