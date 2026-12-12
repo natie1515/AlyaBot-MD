@@ -42,3 +42,16 @@ GitHub Actions builds a debug APK from `android/` and publishes it as the `Nekor
 - Configure PayPal Sandbox and test a full purchase before switching to Live.
 - Use persistent storage for `data/`, `Sessions/` and `database.json`.
 - Test QR/code pairing, reconnection after restart, local media uploads, payment capture and Owner permission boundaries on a test WhatsApp account before production.
+
+
+## Email accounts
+
+Users can register with a username (5–24 letters/numbers), email and password, then confirm the email link. Login supports username or email. Password recovery uses one-time links that expire after 30 minutes. Configure SMTP in the hosting environment; for Gmail use an App Password, never your normal Gmail password:
+
+- `SMTP_HOST=smtp.gmail.com`
+- `SMTP_PORT=465`
+- `SMTP_USER=your Gmail address`
+- `SMTP_PASS=your 16-character Google App Password`
+- `SMTP_FROM=Nekora <your Gmail address>` (optional)
+
+Also set `SESSION_SECRET` and the public HTTPS domain. Keep these secrets out of GitHub and configure them as private hosting environment variables. Gmail sending quotas depend on account type and Google policy; they are not a guaranteed fixed 50-message allowance.
