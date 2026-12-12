@@ -32,7 +32,7 @@
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@aws-sdk/client-s3": "^3.750.0",
-    "baileys": "npm:@whiskeysockets/baileys@7.2.1",
+    "baileys": "github:this-xys/bails",
     "yargs": "^17.7.2",
     "axios": "^1.8.4",
     "chalk": "^5.4.1",
