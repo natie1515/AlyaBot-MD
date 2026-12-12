@@ -14,7 +14,7 @@ export default {
       const banner = botSettings.banner || '';
       const owner = botSettings.owner || '';
       const links = botSettings.link || '';
-      const link = `https://github.com/natie1515/AlyaBot-MD`
+      const link = global.publicUrl || `https://senkosan.skyultraplus.online`
 
       const oficialId = global?.sock
         ? global.sock.user.id.split(':')[0] + '@s.whatsapp.net'
