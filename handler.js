@@ -243,7 +243,8 @@ try {
   const premiumCommands = new Set(['setbotname','setname','setbanner','setmenubanner','setbotcurrency','setbotlink','setlink','setbotowner','setbotprefix','setimage','setpfp','setusername','setstatus','setgpbanner','setgpdesc','setwelcome','setbye','setstickermeta','setmeta','setstickerpackdesc','setpackdesc','packdesc','setstickerpackname','setpackname','packname','setpackprivate','setpackpriv','packprivate','setpackpublic','setpackpub','packpublic']);
   if (premiumCommands.has(command) && !isOwner) {
     const premiumUser = await db.getUser(sender);
-    const activePremium = premiumUser?.plan === 'premium' && Number(premiumUser.premiumUntil || 0) > Date.now();
+    const premiumExpiry = Number(premiumUser?.premiumUntil || 0);
+    const activePremium = premiumUser?.plan === 'premium' && premiumExpiry + 24 * 60 * 60 * 1000 > Date.now();
     const socketOwnerPremium = isBotOwner && sock.panelTier === 'premium';
     if (!activePremium && !socketOwnerPremium) return msg.reply('✦ Este comando es exclusivo de *Nekora Premium*.\nActiva Premium desde el panel o consulta al administrador.');
   }
