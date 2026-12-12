@@ -2,7 +2,7 @@ import 'dotenv/config';
 import "./settings.js";
 import handler from '#handler';
 import events from '#events';
-import makeWASocket, { Browsers, makeCacheableSignalKeyStore, useMultiFileAuthState, fetchLatestBaileysVersion, jidDecode, DisconnectReason } from 'baileys';
+import makeWASocket, { Browsers, makeCacheableSignalKeyStore, useMultiFileAuthState, jidDecode, DisconnectReason } from 'baileys';
 import pino from "pino";
 import qrcode from "qrcode-terminal";
 import chalk from "chalk";
@@ -153,13 +153,11 @@ export async function startBot() {
   isRestarting = true;
   bootTime = Date.now();
   const { state, saveCreds: saveCredsDB } = await useMultiFileAuthState('./Sessions/Owner');
-  const { version } = await fetchLatestBaileysVersion();
   let saveCredsTimer = null;
   const saveCreds = () => { clearTimeout(saveCredsTimer); saveCredsTimer = setTimeout(saveCredsDB, 2000); };
   console.info = () => {};
   console.debug = () => {};
   const sock = makeWASocket({
-    version,
     logger: pino({ level: 'silent' }),
     browser: Browsers.macOS('Chrome'),
     printQRInTerminal: false,
