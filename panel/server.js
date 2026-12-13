@@ -110,6 +110,22 @@ const sendAccountMail = async ({ to, subject, title, intro, button, url, footer 
   const html = '<!doctype html><html><body style="margin:0;background:#08070d;padding:32px 12px;font-family:Arial,sans-serif;color:#fff"><div style="max-width:560px;margin:auto;background:#111018;border:1px solid #30283e;border-radius:26px;overflow:hidden"><div style="padding:30px;background:linear-gradient(120deg,#31165b,#12101b);text-align:center"><div style="display:inline-block;background:linear-gradient(135deg,#a65aff,#6335d5);border-radius:16px;padding:12px 18px;font-size:22px;font-weight:bold">✦ NEKORA</div><h1 style="font-size:28px;margin:20px 0 0">' + title + '</h1></div><div style="padding:30px"><p style="font-size:16px;line-height:1.7;color:#d4d0dc">' + intro + '</p><p style="text-align:center;margin:30px 0"><a href="' + url + '" style="display:inline-block;background:linear-gradient(100deg,#a65aff,#7137e8);padding:16px 28px;border-radius:14px;color:#fff;text-decoration:none;font-weight:bold">' + button + '</a></p><p style="font-size:12px;line-height:1.7;color:#96909f">Si el botón no funciona, copia este enlace:<br><a style="color:#bd91ff;word-break:break-all" href="' + url + '">' + url + '</a></p><hr style="border:0;border-top:1px solid #30283e;margin:26px 0"><p style="font-size:12px;color:#8f8998">' + (footer || 'Equipo Nekora') + '</p></div></div></body></html>';
   await transporter.sendMail({ from: SMTP_FROM || SMTP_USER, to, subject, text: title + '\\n\\n' + intro + '\\n' + url, html });
 };
+const escHtml = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Correo de agradecimiento con el token Premium recién generado por una compra.
+const sendPurchaseMail = async ({ to, name, token, months, panelUrl }) => {
+  if (!SMTP_USER || !SMTP_PASS) throw new Error('SMTP no configurado');
+  const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: SMTP_PORT === 465, auth: { user: SMTP_USER, pass: SMTP_PASS } });
+  const who = escHtml(name || 'amig@');
+  const link = escHtml(panelUrl || '');
+  const html = '<!doctype html><html><body style="margin:0;background:#08070d;padding:32px 12px;font-family:Arial,sans-serif;color:#fff"><div style="max-width:560px;margin:auto;background:#111018;border:1px solid #30283e;border-radius:26px;overflow:hidden">'
+    + '<div style="padding:30px;background:linear-gradient(120deg,#31165b,#12101b);text-align:center"><div style="display:inline-block;background:linear-gradient(135deg,#a65aff,#6335d5);border-radius:16px;padding:12px 18px;font-size:22px;font-weight:bold">✦ NEKORA</div><h1 style="font-size:28px;margin:20px 0 6px">¡Gracias por tu compra! 💜</h1><p style="margin:0;color:#cdb8ff;font-size:15px">Tu token Premium ya está listo</p></div>'
+    + '<div style="padding:30px"><p style="font-size:16px;line-height:1.7;color:#d4d0dc">Hola <b style="color:#fff">' + who + '</b>, recibimos tu pago correctamente. Este es tu token de <b style="color:#fff">' + months + ' mes(es) de Premium</b> con un cupo para vincular un bot Premium.</p>'
+    + '<div style="margin:26px 0;padding:22px;text-align:center;background:#1a1426;border:1px dashed #8b5cf6;border-radius:18px"><div style="font-size:11px;letter-spacing:3px;color:#a98bff;margin-bottom:10px">TU TOKEN PREMIUM</div><div style="font-family:Consolas,monospace;font-size:20px;font-weight:bold;letter-spacing:1px;color:#fff;word-break:break-all">' + escHtml(token) + '</div></div>'
+    + '<p style="font-size:15px;line-height:1.8;color:#d4d0dc"><b style="color:#fff">Cómo usarlo</b><br>1. Entra al panel y ve a <b>Sockets</b>.<br>2. En el paso 4, <b>Verifica tu token</b>, pega el token.<br>3. Vincula tu número y personaliza tu bot.</p>'
+    + (link ? '<p style="text-align:center;margin:28px 0"><a href="' + link + '" style="display:inline-block;background:linear-gradient(100deg,#a65aff,#7137e8);padding:16px 28px;border-radius:14px;color:#fff;text-decoration:none;font-weight:bold">Abrir mi panel</a></p>' : '')
+    + '<p style="font-size:12px;line-height:1.7;color:#96909f">El token es de un solo uso y personal. No lo compartas con nadie. También lo encuentras en la campanita 🔔 de tu panel. Si compras otro plan, recibirás un token nuevo.</p><hr style="border:0;border-top:1px solid #30283e;margin:26px 0"><p style="font-size:12px;color:#8f8998">Gracias por confiar en nosotros · Equipo Nekora</p></div></div></body></html>';
+  await transporter.sendMail({ from: SMTP_FROM || SMTP_USER, to, subject: '💜 Tu token Premium de Nekora', text: 'Gracias por tu compra. Tu token Premium (' + months + ' mes/es): ' + token + '\nUsalo en el paso 4 del asistente de Sockets.' + (panelUrl ? '\n' + panelUrl : ''), html });
+};
 const throttleAuth = (req, res, next) => { const key = String(req.ip || req.socket.remoteAddress || 'unknown'); const now = Date.now(); const old = authAttempts.get(key) || { count: 0, reset: now + 900000 }; if (now > old.reset) { old.count = 0; old.reset = now + 900000; } old.count++; authAttempts.set(key, old); if (old.count > 30) return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos.' }); next(); };
 app.post('/auth/register', throttleAuth, async (req, res) => {
   try {
@@ -752,7 +768,7 @@ app.post('/api/paypal/capture-order', requireAuth, async (req, res) => {
     const payment = (data.payments || []).find(item => item.orderId === orderId && item.email === req.user.email && item.plan === plan);
     const durations = { month: 30, twoMonths: 60, year: 365 };
     if (!payment || !durations[plan]) return res.status(404).json({ error: 'Orden de PayPal no encontrada para esta cuenta.' });
-    if (payment.status === 'completed') return res.json({ ok: true, premiumUntil: data.users[req.user.email]?.premiumUntil });
+    if (payment.status === 'completed') return res.json({ ok: true, token: payment.tokenCode || null, months: payment.months || null, emailed: Boolean(payment.emailedAt) });
     const { token, origin } = await paypalAccessToken();
     const response = await fetch(origin + '/v2/checkout/orders/' + encodeURIComponent(orderId) + '/capture', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' });
     const result = await response.json();
@@ -760,14 +776,21 @@ app.post('/api/paypal/capture-order', requireAuth, async (req, res) => {
     const capture = unit?.payments?.captures?.[0];
     if (!response.ok || result.status !== 'COMPLETED' || unit?.custom_id !== req.user.email || capture?.status !== 'COMPLETED' || capture?.amount?.currency_code !== payment.currency || Number(capture?.amount?.value) !== Number(payment.amount)) return res.status(402).json({ error: 'PayPal no confirmó un pago válido.' });
     const user = data.users[req.user.email];
-    const previous = Date.parse(user.premiumUntil || '') || 0;
-    const until = Math.max(Date.now(), previous) + durations[plan] * 86400000;
-    user.plan = 'premium'; user.premiumUntil = new Date(until).toISOString();
-    user.premiumBotSlots = Math.max(0, Number(user.premiumBotSlots || 0)) + 1; // cada compra habilita un bot Premium
+    // La compra genera un token de un solo uso (no activa el plan directamente). Se canjea en el paso 4.
+    const tokenCode = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    const months = Math.round(durations[plan] / 30);
+    data.tokens[tokenCode] = { code: tokenCode, durationDays: durations[plan], createdAt: new Date().toISOString(), createdBy: 'purchase:' + orderId, usedBy: null };
     if (payment.discountPercent) delete user.discount; // el descuento es de un solo uso
     payment.status = 'completed'; payment.captureId = capture.id; payment.paidAt = new Date().toISOString();
+    payment.tokenCode = tokenCode; payment.months = months;
+    pushNotification(user, { title: '🎁 Gracias por tu compra', body: 'Tu pago se confirmó. Aquí está tu token Premium de ' + months + ' mes(es). Úsalo en el paso 4 “Verifica tu token” al vincular un bot.', token: tokenCode });
     save();
-    res.json({ ok: true, premiumUntil: user.premiumUntil });
+    let emailed = false;
+    try {
+      await sendPurchaseMail({ to: user.email, name: user.username || user.name, token: tokenCode, months, panelUrl: publicBaseUrl(req) });
+      emailed = true; payment.emailedAt = new Date().toISOString(); save();
+    } catch (mailError) { console.error('[Correo token]', mailError.message); }
+    res.json({ ok: true, token: tokenCode, months, emailed });
   } catch (error) { console.error('[PayPal capture]', error.message); res.status(502).json({ error: error.message || 'No se pudo confirmar el pago.' }); }
 });
 
