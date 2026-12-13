@@ -207,6 +207,7 @@ const normalizePhone = value => String(value || '').replace(/\D/g, '');
 const PREMIUM_GRACE_MS = 24 * 60 * 60 * 1000;
 const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() + PREMIUM_GRACE_MS > Date.now());
 app.post('/api/sockets/start', requireAuth, async (req, res) => {
+  let socketId = null;
   try {
     const { instance = 'free', phone, method = 'qr', ownerPhone, name, currency, prefix } = req.body || {};
     const user = data.users[req.user.email];
@@ -225,7 +226,7 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     if (instance === 'free' && freeCount >= 3) return res.status(403).json({ error: 'Has alcanzado el límite de 3 sockets gratuitos.' });
     if (instance === 'premium' && premiumCount >= premiumSlots) return res.status(403).json({ error: 'No tienes cupos Premium disponibles. Canjea otro token Premium para añadir un bot.' });
     if (owned.some(s => s.phone === phoneNumber)) return res.status(409).json({ error: 'Ese número ya está registrado en tu cuenta.' });
-    const socketId = crypto.randomUUID();
+    socketId = crypto.randomUUID();
     const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid ? ownerJid + '@s.whatsapp.net' : null, instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
     data.socketRecords ||= {};
     data.socketRecords[socketId] = record;
@@ -242,7 +243,14 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     res.json({ socketId, status: state.status, message: 'Solicitud de vinculación iniciada.' });
   } catch (error) {
     console.error('[panel socket start]', error?.stack || error);
-    res.status(500).json({ error: 'No se pudo iniciar la vinculación. Revisa los logs del servidor.' });
+    if (socketId) {
+      try { global.stopSubBot?.(socketId); } catch {}
+      try { fs.rmSync(path.resolve('Sessions/Subs', socketId), { recursive: true, force: true }); } catch (cleanupError) { console.error('[panel socket cleanup]', cleanupError?.message || cleanupError); }
+      if (data.socketRecords?.[socketId]) { data.socketRecords[socketId].status = 'deleted'; data.socketRecords[socketId].deletedAt = new Date().toISOString(); }
+      panelSessions.delete(socketId);
+      save();
+    }
+    res.status(500).json({ error: 'No se pudo iniciar la vinculación. Se eliminaron los datos temporales; puedes intentarlo de nuevo.' });
   }
 });
 app.get('/api/sockets/:id/status', requireAuth, (req, res) => {
