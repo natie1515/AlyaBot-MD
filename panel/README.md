@@ -29,13 +29,13 @@ Uploaded bot photos, banners and GIF files are stored under `data/uploads/` and 
 - Premium bot Owner can customize only their own socket and does not receive global Owner permissions.
 - Admin configures PayPal sandbox/live credentials, currency, prices and one-time Premium tokens.
 - `#tokenpremium [cantidad] [días]` is restricted to the global bot Owner; users redeem tokens with `#redeempremium NEKO-TOKEN`.
-- Android APK is a secure launcher for the same hosted web panel. On first launch, enter the HTTPS domain supplied by the hosting provider. Google sign-in is opened in Chrome Custom Tabs so Google's OAuth policy is respected.
+- Android APK is a secure launcher for the hosted Nekora web panel at `https://senkosan.skyultraplus.online`. It opens the official panel automatically without asking users to enter a domain. Google sign-in is opened in Chrome Custom Tabs so Google's OAuth policy is respected.
 
 ## Android APK
 
 `android/` contains the Nekora app: a native shell (icon, splash, domain setup screen) around the hosted web panel, which runs full screen in a WebView.
 
-- First launch asks for the HTTPS domain of your server and remembers it. Profile → **Cambiar servidor** (visible only inside the app) lets you change it.
+- The app opens `https://senkosan.skyultraplus.online` automatically on every launch; users do not need to enter a server address. Profile → **Cambiar servidor** (visible only inside the app) remains available for manual overrides.
 - **Google sign-in** is blocked by Google inside WebViews, so the app opens it in Chrome Custom Tabs and comes back through the `nekora://auth` deep link. The server hands the app a one-time code (valid 2 minutes) that is bound to a verifier generated on the device (`/auth/google?app=1&c=<challenge>` → `/auth/app-exchange`), so a code cannot be reused on another device.
 - Email/password login, PayPal and file uploads work inside the app.
 - GitHub Actions (`Build Nekora Android APK`) builds the debug APK and publishes it as the `Nekora-Android-APK` artifact. Run it from the Actions tab (workflow_dispatch) or push a change under `android/`.
