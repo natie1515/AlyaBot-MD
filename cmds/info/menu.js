@@ -97,7 +97,7 @@ ${String.fromCharCode(8206).repeat(4000)}`;
         const description = categoryDescriptions[category.toLowerCase()]
           || `Comandos de ${catName.toLowerCase()}.`;
 
-        menu += `\\n\\n${topBorder}\\n✐ CATEGORÍA ${catName}\\n\\n> 〄 ${description}\\n\\n`;
+        menu += `\n\n${topBorder}\n✐ CATEGORÍA ${catName}\n\n> 〄 ${description}\n\n`;
 
         cmds.forEach((cmd) => {
           const aliases = (cmd.alias || [])
@@ -106,11 +106,11 @@ ${String.fromCharCode(8206).repeat(4000)}`;
               return `${prefix}${aliasClean}`;
             })
             .join(' • ');
-          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\\n\\n`;
-          menu += `> 〄 _${cmd.desc}_\\n\\n`;
+          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\n\n`;
+          menu += `> 〄 _${cmd.desc}_\n\n`;
         });
 
-        menu += `${bottomBorder}\\n`;
+        menu += `${bottomBorder}\n`;
       }
 
       const isVideo =
