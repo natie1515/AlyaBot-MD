@@ -106,8 +106,25 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        // Persistir cookies de autenticación y estado web antes de dejar la app.
+        if (web != null) web.onPause();
+        CookieManager.getInstance().flush();
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+        // Fuerza a WebView a sincronizar las cookies persistentes al volver.
+        CookieManager.getInstance().flush();
+    }
+
+    @Override
     protected void onDestroy() {
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
+        CookieManager.getInstance().flush();
         super.onDestroy();
     }
 
@@ -342,6 +359,8 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v, String u, Bitmap f) { hideError(); }
             @Override public void onPageFinished(WebView v, String u) {
+                // Guardar inmediatamente la cookie alya_session tras login / intercambio Google.
+                CookieManager.getInstance().flush();
                 if (splash != null) { splash.animate().alpha(0f).setDuration(220).withEndAction(() -> { if (splash != null) splash.setVisibility(View.GONE); }).start(); }
             }
             @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
