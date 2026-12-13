@@ -284,9 +284,17 @@ export async function startSubBot(
     if (qr && panelOptions?.onPairing && isCode && phone && !state.creds.registered && !clientes.panelPairingRequested) {
       clientes.panelPairingRequested = true;
       try {
-        const pairing = await clientes.requestPairingCode(phone);
+        // Match the owner login flow in index.js: let Baileys finish its initial
+        // handshake before requesting the phone-number pairing code.
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        if (clientes.ended || state.creds.registered) return;
+        const pairingPhone = String(phone).replace(/\D/g, '');
+        if (!pairingPhone || pairingPhone.length < 8 || pairingPhone.length > 15) {
+          throw new Error('Número internacional inválido para solicitar el código de WhatsApp.');
+        }
+        const pairing = await clientes.requestPairingCode(pairingPhone);
         const code = pairing?.match(/.{1,4}/g)?.join('-') || pairing;
-        await panelOptions.onPairing({ method: 'code', code });
+        if (!clientes.ended) await panelOptions.onPairing({ method: 'code', code });
       } catch (error) {
         clientes.panelPairingRequested = false;
         await cleanupFailedSubBot(id, sessionFolder, panelOptions, error?.message || String(error));
