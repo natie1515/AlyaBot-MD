@@ -194,6 +194,24 @@ app.get('/auth/google/callback', async (req, res) => {
   } catch (e) { console.error('[panel oauth]', e.message); res.status(400).send('No se pudo completar el inicio de sesión con Google.'); }
 });
 app.post('/auth/logout', (_req, res) => { res.setHeader('Set-Cookie', 'alya_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'); res.json({ ok: true }); });
+// Subbots: se cuentan desde la carpeta de sesión (Sessions/Subs). El bot principal no entra en el conteo.
+const SUBS_ROOT = path.resolve('Sessions/Subs');
+function subbotStats() {
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(SUBS_ROOT, { withFileTypes: true })) {
+      if (entry.isDirectory() && fs.existsSync(path.join(SUBS_ROOT, entry.name, 'creds.json'))) total++;
+    }
+  } catch {}
+  const online = new Set();
+  for (const client of global.conns || []) {
+    if (!client?.isInit || client.ended) continue;
+    if (client.sessionFolder && !path.resolve(client.sessionFolder).startsWith(SUBS_ROOT + path.sep)) continue;
+    online.add(client.userId || client.user?.id || client.panelSocketId);
+  }
+  return { total: Math.max(total, online.size), online: online.size };
+}
+const storeInfo = user => ({ currency: data.settings.currency || 'USD', prices: data.settings.prices || {}, discountPercent: Math.min(90, Math.max(0, Number(user?.discount?.percent || 0))), discountCode: user?.discount?.code || null });
 app.get('/api/me', requireAuth, (req, res) => {
   data = readDB();
   const user = data.users[req.user.email];
@@ -201,7 +219,7 @@ app.get('/api/me', requireAuth, (req, res) => {
   const bots = (global.conns || []).filter(c => c.panelOwnerEmail === req.user.email && c.isInit).length;
   const premiumBots = owned.filter(s => s.instance === 'premium').length;
   const premiumSlots = Math.max(0, Number(user?.premiumBotSlots || 0));
-  res.json({ user: { ...user, passwordHash: undefined, premiumBotSlots: premiumSlots, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots, totalBots: owned.length, premiumBots, premiumSlots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
+  res.json({ user: { ...user, passwordHash: undefined, premiumBotSlots: premiumSlots, isAdmin: req.user.email === ADMIN_EMAIL }, store: storeInfo(user), stats: { network: subbotStats(), bots, totalBots: owned.length, premiumBots, premiumSlots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
 });
 
 const normalizePhone = value => {
@@ -526,19 +544,171 @@ app.post('/api/admin/tokens', requireAuth, requireAdmin, (req, res) => {
   }
   save(); res.json({ tokens: generated });
 });
-app.post('/api/tokens/redeem', requireAuth, (req, res) => {
-  data = readDB();
-  const code = String(req.body?.token || '').trim().toUpperCase();
+const tokenAttempts = new Map();
+// Límite propio para verificar/canjear códigos (por cuenta e IP), separado del de inicio de sesión.
+const throttleTokens = (req, res, next) => {
+  const key = (req.user?.email || '') + '|' + (req.ip || ''); const now = Date.now();
+  let entry = tokenAttempts.get(key);
+  if (!entry || now > entry.reset) entry = { count: 0, reset: now + 300000 };
+  entry.count++; tokenAttempts.set(key, entry);
+  if (entry.count > 40) return res.status(429).json({ error: 'Demasiados intentos con códigos. Espera unos minutos.' });
+  next();
+};
+const uid = () => crypto.randomBytes(6).toString('hex');
+const clip = (value, max) => String(value ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
+function pushNotification(user, { title, body, token = null }) {
+  user.notifications ||= [];
+  user.notifications.unshift({ id: uid(), title: clip(title, 120), body: clip(body, 1000), token, createdAt: new Date().toISOString() });
+  user.notifications = user.notifications.slice(0, 50);
+}
+// Canjea un token Premium: suma duración y un cupo de bot Premium a la cuenta.
+function redeemToken(email, rawCode) {
+  const code = String(rawCode || '').trim().toUpperCase();
   const token = data.tokens[code];
-  if (!token || token.usedBy) return res.status(400).json({ error: 'Token inválido o ya utilizado.' });
-  token.usedBy = req.user.email; token.usedAt = new Date().toISOString();
-  const user = data.users[req.user.email];
+  const user = data.users[email];
+  if (!user || !token || token.usedBy) return { error: 'Token inválido o ya utilizado.' };
+  token.usedBy = email; token.usedAt = new Date().toISOString();
   const previous = Date.parse(user.premiumUntil || '') || 0;
   user.plan = 'premium';
   user.premiumUntil = new Date(Math.max(Date.now(), previous) + Number(token.durationDays || 30) * 86400000).toISOString();
   user.premiumBotSlots = Math.max(0, Number(user.premiumBotSlots || 0)) + Math.max(1, Number(token.botSlots || 1));
-  const premiumBots = slotRecords(req.user.email).filter(s => s.instance === 'premium').length;
-  save(); res.json({ ok: true, plan: user.plan, premiumUntil: user.premiumUntil, premiumBotSlots: user.premiumBotSlots, premiumBots, availablePremiumSlots: Math.max(0, user.premiumBotSlots - premiumBots) });
+  const premiumBots = slotRecords(email).filter(s => s.instance === 'premium').length;
+  save();
+  return { ok: true, plan: user.plan, premiumUntil: user.premiumUntil, premiumBotSlots: user.premiumBotSlots, premiumBots, availablePremiumSlots: Math.max(0, user.premiumBotSlots - premiumBots) };
+}
+app.post('/api/tokens/redeem', requireAuth, throttleTokens, (req, res) => {
+  data = readDB();
+  const result = redeemToken(req.user.email, req.body?.token);
+  if (result.error) return res.status(400).json({ error: result.error });
+  res.json(result);
+});
+// Verificación en vivo del paso "Verifica tu token" (no consume el token).
+app.get('/api/tokens/check', requireAuth, throttleTokens, (req, res) => {
+  data = readDB();
+  const code = String(req.query.code || '').trim().toUpperCase();
+  const token = code.length >= 8 ? data.tokens[code] : null;
+  if (!token) return res.json({ valid: false, reason: 'Ese token no existe.' });
+  if (token.usedBy) return res.json({ valid: false, reason: 'Ese token ya fue utilizado.' });
+  res.json({ valid: true, months: Math.max(1, Math.round(Number(token.durationDays || 30) / 30)) });
+});
+
+// ---- Avisos (los publica el admin) y campanita ----
+const ANN_KINDS = new Set(['aviso', 'novedad', 'importante', 'mantenimiento']);
+app.get('/api/notifications', requireAuth, (req, res) => {
+  data = readDB();
+  const user = data.users[req.user.email] || {};
+  const dismissed = new Set(user.dismissedAnnouncements || []);
+  const announcements = (data.announcements || []).slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 30)
+    .map(a => ({ id: a.id, kind: a.kind, title: a.title, body: a.body, createdAt: a.createdAt, dismissed: dismissed.has(a.id) }));
+  const notifications = (user.notifications || []).map(n => ({ id: n.id, title: n.title, body: n.body, token: n.token || null, createdAt: n.createdAt }));
+  res.json({ announcements, notifications, unread: announcements.filter(a => !a.dismissed).length + notifications.length });
+});
+app.post('/api/notifications/clear', requireAuth, (req, res) => {
+  data = readDB();
+  const user = data.users[req.user.email]; if (!user) return res.status(404).json({ error: 'Cuenta no encontrada.' });
+  user.dismissedAnnouncements = (data.announcements || []).map(a => a.id);
+  user.notifications = [];
+  save(); res.json({ ok: true });
+});
+app.delete('/api/notifications/:id', requireAuth, (req, res) => {
+  data = readDB();
+  const user = data.users[req.user.email]; if (!user) return res.status(404).json({ error: 'Cuenta no encontrada.' });
+  const before = (user.notifications || []).length;
+  user.notifications = (user.notifications || []).filter(n => n.id !== req.params.id);
+  if (user.notifications.length === before && (data.announcements || []).some(a => a.id === req.params.id)) user.dismissedAnnouncements = [...new Set([...(user.dismissedAnnouncements || []), req.params.id])];
+  save(); res.json({ ok: true });
+});
+const readAnnouncement = body => {
+  const title = clip(body?.title, 120), text = clip(body?.body, 4000), kind = String(body?.kind || 'aviso').toLowerCase();
+  if (!title) return { error: 'Escribe el título del aviso.' };
+  if (!text) return { error: 'Escribe el texto del aviso.' };
+  return { title, body: text, kind: ANN_KINDS.has(kind) ? kind : 'aviso' };
+};
+app.get('/api/admin/content', requireAuth, requireAdmin, (_req, res) => {
+  data = readDB();
+  res.json({
+    announcements: (data.announcements || []).slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+    gifts: Object.values(data.gifts || {}).map(g => ({ code: g.code, type: g.type, months: g.months || null, percent: g.percent || null, maxUses: g.maxUses, uses: (g.usedBy || []).length, createdAt: g.createdAt }))
+  });
+});
+app.post('/api/admin/announcements', requireAuth, requireAdmin, (req, res) => {
+  data = readDB();
+  const parsed = readAnnouncement(req.body); if (parsed.error) return res.status(400).json({ error: parsed.error });
+  data.announcements ||= [];
+  const item = { id: uid(), ...parsed, createdAt: new Date().toISOString(), createdBy: req.user.email };
+  data.announcements.unshift(item);
+  data.announcements = data.announcements.slice(0, 100);
+  save(); res.json({ ok: true, announcement: item });
+});
+app.put('/api/admin/announcements/:id', requireAuth, requireAdmin, (req, res) => {
+  data = readDB();
+  const item = (data.announcements || []).find(a => a.id === req.params.id); if (!item) return res.status(404).json({ error: 'Aviso no encontrado.' });
+  const parsed = readAnnouncement(req.body); if (parsed.error) return res.status(400).json({ error: parsed.error });
+  Object.assign(item, parsed, { editedAt: new Date().toISOString() });
+  save(); res.json({ ok: true, announcement: item });
+});
+app.delete('/api/admin/announcements/:id', requireAuth, requireAdmin, (req, res) => {
+  data = readDB();
+  const before = (data.announcements || []).length;
+  data.announcements = (data.announcements || []).filter(a => a.id !== req.params.id);
+  if (data.announcements.length === before) return res.status(404).json({ error: 'Aviso no encontrado.' });
+  save(); res.json({ ok: true });
+});
+
+// ---- Códigos de regalo: dan un token Premium (llega a la campanita) o un descuento para la tienda ----
+app.post('/api/admin/gifts', requireAuth, requireAdmin, (req, res) => {
+  data = readDB();
+  data.gifts ||= {};
+  const type = String(req.body?.type || '');
+  if (!['token', 'discount'].includes(type)) return res.status(400).json({ error: 'Elige si el código da un token Premium o un descuento.' });
+  const gift = { type, maxUses: Math.min(1000, Math.max(1, Math.floor(Number(req.body?.maxUses) || 1))), usedBy: [], createdAt: new Date().toISOString(), createdBy: req.user.email };
+  if (type === 'token') {
+    gift.months = Math.min(24, Math.max(1, Math.floor(Number(req.body?.months) || 1)));
+  } else {
+    gift.percent = Math.min(90, Math.floor(Number(req.body?.percent) || 0));
+    if (gift.percent < 1) return res.status(400).json({ error: 'El descuento debe estar entre 1% y 90%.' });
+  }
+  const custom = String(req.body?.code || '').trim().toUpperCase();
+  if (custom && !/^[A-Z0-9_-]{4,32}$/.test(custom)) return res.status(400).json({ error: 'El código solo puede tener letras, números, guion y guion bajo (4 a 32).' });
+  const code = custom || 'GIFT-' + crypto.randomBytes(5).toString('hex').toUpperCase();
+  if (data.gifts[code] || data.tokens[code]) return res.status(409).json({ error: 'Ese código ya existe.' });
+  data.gifts[code] = { code, ...gift };
+  save(); res.json({ ok: true, code });
+});
+app.delete('/api/admin/gifts/:code', requireAuth, requireAdmin, (req, res) => {
+  data = readDB();
+  const code = String(req.params.code || '').toUpperCase();
+  if (!data.gifts?.[code]) return res.status(404).json({ error: 'Código no encontrado.' });
+  delete data.gifts[code]; save(); res.json({ ok: true });
+});
+app.post('/api/gifts/redeem', requireAuth, throttleTokens, (req, res) => {
+  data = readDB();
+  const email = req.user.email, user = data.users[email];
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  if (!user || !code) return res.status(400).json({ error: 'Escribe un código.' });
+  const gift = data.gifts?.[code];
+  if (!gift) {
+    // Atajo: si es un token Premium normal, se canjea directamente.
+    if (data.tokens[code]) {
+      const result = redeemToken(email, code);
+      return result.error ? res.status(400).json({ error: result.error }) : res.json({ ...result, type: 'premium', message: '✓ Premium activo hasta ' + new Date(result.premiumUntil).toLocaleDateString('es') + '.' });
+    }
+    return res.status(400).json({ error: 'Código inválido.' });
+  }
+  if ((gift.usedBy || []).includes(email)) return res.status(400).json({ error: 'Ya canjeaste este código.' });
+  if ((gift.usedBy || []).length >= gift.maxUses) return res.status(400).json({ error: 'Este código ya alcanzó su límite de usos.' });
+  gift.usedBy = [...(gift.usedBy || []), email];
+  if (gift.type === 'token') {
+    const tokenCode = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    data.tokens[tokenCode] = { code: tokenCode, durationDays: gift.months * 30, createdAt: new Date().toISOString(), createdBy: 'gift:' + code, usedBy: null };
+    pushNotification(user, { title: '🎁 Tu token Premium', body: 'Canjeaste el código ' + code + '. Aquí está tu token Premium de ' + gift.months + ' mes(es). Úsalo en el paso “Verifica tu token” al vincular un bot Premium.', token: tokenCode });
+    save();
+    return res.json({ ok: true, type: 'token', months: gift.months, message: '🎁 Tu token Premium llegó a la campanita 🔔.' });
+  }
+  if (!user.discount || Number(user.discount.percent) < gift.percent) user.discount = { percent: gift.percent, code, grantedAt: new Date().toISOString() };
+  pushNotification(user, { title: '🎁 Descuento activado', body: 'Tienes ' + user.discount.percent + '% de descuento en tu próxima compra de la Tienda. Se aplica solo al pagar.' });
+  save();
+  res.json({ ok: true, type: 'discount', percent: user.discount.percent, message: '🎁 Descuento del ' + user.discount.percent + '% activado para tu próxima compra.' });
 });
 
 async function paypalAccessToken() {
@@ -556,8 +726,10 @@ app.post('/api/paypal/create-order', requireAuth, async (req, res) => {
     data = readDB();
     const plan = String(req.body?.plan || '');
     const plans = { month: 30, twoMonths: 60, year: 365 };
-    const amount = data.settings.prices?.[plan];
-    if (!plans[plan] || !amount || Number(amount) <= 0) return res.status(400).json({ error: 'Plan inválido.' });
+    const listPrice = data.settings.prices?.[plan];
+    if (!plans[plan] || !listPrice || Number(listPrice) <= 0) return res.status(400).json({ error: 'Plan inválido.' });
+    const discountPercent = storeInfo(data.users[req.user.email]).discountPercent;
+    const amount = discountPercent ? Math.max(0.01, Math.round(Number(listPrice) * (100 - discountPercent)) / 100) : Number(listPrice);
     const BASE_URL = publicBaseUrl(req);
     if (!BASE_URL.startsWith('https://')) return res.status(503).json({ error: 'Configura un dominio público HTTPS en Administración o en el hosting.' });
     const { token, origin } = await paypalAccessToken();
@@ -565,7 +737,7 @@ app.post('/api/paypal/create-order', requireAuth, async (req, res) => {
     const order = await response.json();
     if (!response.ok || !order.id) return res.status(502).json({ error: 'PayPal no pudo crear la orden.' });
     data.payments ||= [];
-    data.payments.push({ orderId: order.id, email: req.user.email, plan, amount: Number(amount).toFixed(2), currency: data.settings.currency || 'USD', status: 'created', createdAt: new Date().toISOString() });
+    data.payments.push({ orderId: order.id, email: req.user.email, plan, amount: Number(amount).toFixed(2), currency: data.settings.currency || 'USD', status: 'created', discountPercent, createdAt: new Date().toISOString() });
     save();
     const approval = order.links?.find(link => link.rel === 'approve')?.href;
     if (!approval) return res.status(502).json({ error: 'PayPal no devolvió el enlace de aprobación.' });
@@ -591,6 +763,8 @@ app.post('/api/paypal/capture-order', requireAuth, async (req, res) => {
     const previous = Date.parse(user.premiumUntil || '') || 0;
     const until = Math.max(Date.now(), previous) + durations[plan] * 86400000;
     user.plan = 'premium'; user.premiumUntil = new Date(until).toISOString();
+    user.premiumBotSlots = Math.max(0, Number(user.premiumBotSlots || 0)) + 1; // cada compra habilita un bot Premium
+    if (payment.discountPercent) delete user.discount; // el descuento es de un solo uso
     payment.status = 'completed'; payment.captureId = capture.id; payment.paidAt = new Date().toISOString();
     save();
     res.json({ ok: true, premiumUntil: user.premiumUntil });
