@@ -1,66 +1,5 @@
 import db from "#db"
 import fetch from 'node-fetch';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
-
-const run = promisify(execFile);
-
-// APIs públicas (sin key): nekos.best y waifu.pics. Se prueban en orden.
-const nekosBest = {
-  bite: 'bite', blowkiss: 'blowkiss', blush: 'blush', bored: 'bored', cry: 'cry', cuddle: 'cuddle',
-  dance: 'dance', facepalm: 'facepalm', handhold: 'handhold', happy: 'happy', highfive: 'highfive',
-  hug: 'hug', kicked: 'kick', kiss: 'kiss', kisscheek: 'peck', laugh: 'laugh', nope: 'nope', pat: 'pat',
-  poke: 'poke', pout: 'pout', punch: 'punch', run: 'run', slap: 'slap', sleep: 'sleep', smile: 'smile',
-  smug: 'smug', stare: 'stare', think: 'think', thinkhard: 'think', tickle: 'tickle', wave: 'wave',
-  wink: 'wink', yawn: 'yawn', eat: 'nom', comfort: 'pat', snuggle: 'cuddle', kisshead: 'peck',
-  scared: 'baka', shoot: 'shoot', kill: 'shoot',
-}
-const waifuPics = {
-  bite: 'bite', blush: 'blush', bully: 'bully', cringe: 'cringe', cry: 'cry', cuddle: 'cuddle', dance: 'dance',
-  eat: 'nom', handhold: 'handhold', happy: 'happy', highfive: 'highfive', hug: 'hug', kicked: 'kick',
-  kill: 'kill', kiss: 'kiss', lick: 'lick', pat: 'pat', poke: 'poke', slap: 'slap', smile: 'smile',
-  smug: 'smug', wave: 'wave', wink: 'wink', bonk: 'bonk', snuggle: 'cuddle',
-}
-
-async function getJson(url) {
-  const res = await fetch(url, { timeout: 15000 })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
-}
-
-async function getGifUrl(cmd) {
-  if (nekosBest[cmd]) {
-    try {
-      const json = await getJson(`https://nekos.best/api/v2/${nekosBest[cmd]}`)
-      const url = json?.results?.[0]?.url
-      if (url) return url
-    } catch {}
-  }
-  if (waifuPics[cmd]) {
-    try {
-      const json = await getJson(`https://api.waifu.pics/sfw/${waifuPics[cmd]}`)
-      if (json?.url) return json.url
-    } catch {}
-  }
-  return null
-}
-
-async function gifToMp4(url) {
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'inter-'))
-  const input = path.join(dir, 'in.gif')
-  const output = path.join(dir, 'out.mp4')
-  try {
-    const res = await fetch(url, { timeout: 30000 })
-    await fs.promises.writeFile(input, Buffer.from(await res.arrayBuffer()))
-    await run('ffmpeg', ['-y', '-i', input, '-movflags', 'faststart', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', output], { timeout: 60000 })
-    return await fs.promises.readFile(output)
-  } finally {
-    fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {})
-  }
-}
 
 const captions = {
   peek: (from, to, genero) =>
@@ -430,25 +369,22 @@ export default {
         : `${fromName} ${captionText} ${getRandomSymbol()}.`
 
     try {
-      const gifUrl = await getGifUrl(currentCommand)
-      if (!gifUrl) return msg.reply('✦ No se pudo obtener el gif de esta interacción, intenta más tarde.')
+      const response = await fetch(
+        `${api.url}/sfw/interaction?inter=${currentCommand}&key=${api.key}`
+      )
 
-      let videoBuffer = null
-      try { videoBuffer = await gifToMp4(gifUrl) } catch {}
+      const videoBuffer = await response.buffer()
 
-      if (videoBuffer) {
-        await sock.sendMessage(
-          msg.chat,
-          { video: videoBuffer, gifPlayback: true, caption, mentions: [who, msg.sender] },
-          { quoted: msg },
-        )
-      } else {
-        await sock.sendMessage(
-          msg.chat,
-          { image: { url: gifUrl }, caption, mentions: [who, msg.sender] },
-          { quoted: msg },
-        )
-      }
+      await sock.sendMessage(
+        msg.chat,
+        {
+          video: videoBuffer,
+          gifPlayback: true,
+          caption,
+          mentions: [who, msg.sender],
+        },
+        { quoted: msg },
+      )
     } catch {
       await msg.reply(msgglobal)
     }
