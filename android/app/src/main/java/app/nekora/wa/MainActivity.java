@@ -42,8 +42,8 @@ import java.security.SecureRandom;
 
 /**
  * Nekora app: a native shell around the hosted Nekora web panel.
- * - First launch: asks for the panel's HTTPS domain.
- * - Then the panel runs full screen inside a WebView.
+ * - Opens the official Nekora panel automatically on launch.
+ * - The panel runs full screen inside a WebView.
  * - Google sign-in (blocked by Google inside WebViews) runs in a Chrome Custom Tab and
  *   returns through the nekora://auth deep link with a one-time code bound to a PKCE-style verifier.
  */
@@ -69,7 +69,8 @@ public class MainActivity extends Activity {
     public void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("nekora", MODE_PRIVATE);
-        server = prefs.getString("server", "");
+        server = "https://senkosan.skyultraplus.online";
+        prefs.edit().putString("server", server).apply();
 
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
@@ -87,7 +88,7 @@ public class MainActivity extends Activity {
         });
         setContentView(root);
 
-        if (server.isEmpty()) showSetup(); else showWeb(server);
+        showWeb(server);
         handleIntent(getIntent());
     }
 
