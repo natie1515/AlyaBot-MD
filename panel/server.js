@@ -256,7 +256,7 @@ global.panelGrantSocketPremium = ({ phone, socketId, months }) => {
   data = readDB();
   const digits = String(phone || '').replace(/\D/g, '');
   const record = Object.values(data.socketRecords || {}).find(s => s.status !== 'deleted' && holdsSlot(s) && (s.id === socketId || (digits && (s.phone === digits || String(s.whatsappJid || '').startsWith(digits + '@')))));
-  if (!record) return { ok: false, error: 'No encontré ese bot entre los sockets vinculados del panel.' };
+  if (!record) return { ok: false, notFound: true, error: 'No encontré ese bot entre los sockets vinculados del panel.' };
   const user = data.users[record.email];
   if (!user) return { ok: false, error: 'La cuenta del panel dueña de ese bot ya no existe.' };
   const wasFree = record.instance !== 'premium';
