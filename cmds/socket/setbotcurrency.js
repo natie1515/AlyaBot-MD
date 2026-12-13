@@ -1,4 +1,5 @@
 import db from "#db"
+import { syncPanelConfig } from "#premium"
 export default {
   command: ['setbotcurrency'],
   category: 'socket',
@@ -13,6 +14,7 @@ export default {
     config.currency = value
 
      await db.updateSettings(idBot, 'currency', config.currency)
+    syncPanelConfig(sock, { currency: config.currency })
     return msg.reply(`✿ Se ha cambiado la moneda del bot a *${value}*`)
   },
 };

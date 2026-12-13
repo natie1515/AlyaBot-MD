@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import multer from 'multer';
 import db from '#db';
-import { startSubBot } from '#subs';
+import { startSubBot, stopSubBot } from '#subs';
+import { absoluteUpload, parsePrefix, settingsFromConfig } from '#premium';
 import QRCode from 'qrcode';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
@@ -196,7 +197,7 @@ app.post('/auth/logout', (_req, res) => { res.setHeader('Set-Cookie', 'alya_sess
 app.get('/api/me', requireAuth, (req, res) => {
   data = readDB();
   const user = data.users[req.user.email];
-  const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
+  const owned = slotRecords(req.user.email);
   const bots = (global.conns || []).filter(c => c.panelOwnerEmail === req.user.email && c.isInit).length;
   const premiumBots = owned.filter(s => s.instance === 'premium').length;
   const premiumSlots = Math.max(0, Number(user?.premiumBotSlots || 0));
@@ -214,6 +215,51 @@ const normalizePhone = value => {
 };
 const PREMIUM_GRACE_MS = 24 * 60 * 60 * 1000;
 const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() + PREMIUM_GRACE_MS > Date.now());
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Los comandos #setbot* avisan aquí para que la web muestre siempre la configuración real del bot.
+global.panelUpdateConfig = (socketId, patch) => {
+  const record = data.socketRecords?.[socketId];
+  if (!record || record.instance !== 'premium' || record.status === 'deleted') return;
+  const { ownerJid, ...config } = patch || {};
+  if (ownerJid) record.ownerJid = ownerJid;
+  record.config = { ...(record.config || {}), ...config };
+  touch(record); save();
+};
+const PENDING_STATES = new Set(['starting', 'waiting_qr', 'waiting_code']);
+const FAILED_STATES = new Set(['error', 'logged_out', 'replaced']);
+const PENDING_TTL_MS = 10 * 60 * 1000;
+const sessionDir = id => path.resolve('Sessions/Subs', String(id));
+const hasCreds = id => fs.existsSync(path.join(sessionDir(id), 'creds.json'));
+// Un registro solo ocupa cupo si de verdad está vinculado (o si es una vinculación reciente en curso).
+// Así un intento fallido ya no gasta un cupo Premium ni bloquea el mismo número.
+const holdsSlot = s => {
+  if (!s || s.status === 'deleted' || FAILED_STATES.has(s.status)) return false;
+  if (PENDING_STATES.has(s.status)) return Date.now() - Date.parse(s.updatedAt || s.createdAt || 0) < PENDING_TTL_MS;
+  return hasCreds(s.id);
+};
+const ownedRecords = email => Object.values(data.socketRecords || {}).filter(s => s.email === email && s.status !== 'deleted');
+const slotRecords = email => ownedRecords(email).filter(holdsSlot);
+const touch = record => { record.updatedAt = new Date().toISOString(); };
+const removeSessionFiles = id => { try { fs.rmSync(sessionDir(id), { recursive: true, force: true }); } catch (error) { console.error('[socket session]', error.message); } };
+// Libera registros fallidos o vencidos de esta cuenta para que no estorben al vincular de nuevo.
+const pruneStale = email => {
+  let changed = false;
+  for (const record of ownedRecords(email)) {
+    if (holdsSlot(record)) continue;
+    stopSubBot(record.id); removeSessionFiles(record.id); panelSessions.delete(record.id);
+    record.status = 'deleted'; record.deletedAt = new Date().toISOString(); changed = true;
+  }
+  if (changed) save();
+};
+const findOwned = (req, res) => {
+  data = readDB();
+  const record = data.socketRecords?.[req.params.id];
+  if (!record || record.email !== req.user.email || record.status === 'deleted') { res.status(404).json({ error: 'Socket no encontrado.' }); return null; }
+  return record;
+};
+const panelOptionsOf = record => ({ socketId: record.id, ownerEmail: record.email, ownerJid: record.ownerJid, tier: record.instance, config: record.instance === 'premium' ? (record.config || {}) : {} });
+const BANNER_FILE = /^\/uploads\/[A-Za-z0-9._-]+$/;
+const removeLocalBanner = url => { if (BANNER_FILE.test(String(url || ''))) fs.rmSync(path.join(UPLOAD_DIR, path.basename(url)), { force: true }); };
 app.post('/api/sockets/start', requireAuth, async (req, res) => {
   let socketId = null;
   try {
@@ -234,7 +280,8 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     const ownerJid = normalizePhone(ownerPhone);
     if (phoneNumber.length < 8 || phoneNumber.length > 15) return res.status(400).json({ error: 'Introduce un número internacional válido.' });
     if (ownerJid && (ownerJid.length < 8 || ownerJid.length > 15)) return res.status(400).json({ error: 'Número de Owner inválido.' });
-    const owned = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted');
+    pruneStale(req.user.email);
+    const owned = slotRecords(req.user.email);
     const freeCount = owned.filter(s => s.instance === 'free').length;
     const premiumCount = owned.filter(s => s.instance === 'premium').length;
     const premiumSlots = Math.max(0, Number(user?.premiumBotSlots || 0));
@@ -245,7 +292,7 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     data.users[req.user.email].panelSubLastAttemptAt = Date.now();
     save();
     socketId = crypto.randomUUID();
-    const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid ? ownerJid + '@s.whatsapp.net' : null, instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
+    const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid ? ownerJid + '@s.whatsapp.net' : null, instance, method, status: 'starting', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), config: instance === 'premium' ? { name: String(name || '').replace(/\s+/g, '').slice(0, 24), currency: String(currency || '¥enes').trim().slice(0, 16), prefix: String(prefix || '#').trim().slice(0, 12) } : {} };
     data.socketRecords ||= {};
     data.socketRecords[socketId] = record;
     save();
@@ -281,60 +328,150 @@ app.get('/api/sockets/:id/status', requireAuth, (req, res) => {
   save();
   res.json({ id: record.id, status: state.status || record.status, qrDataUrl: state.qrDataUrl || null, pairingCode: state.pairingCode || null, error: state.error || null, phone: record.phone, instance: record.instance });
 });
+const liveClient = id => (global.conns || []).find(c => c.panelSocketId === id);
+const describeSocket = (s, user) => {
+  const client = liveClient(s.id);
+  const state = panelSessions.get(s.id);
+  let status = client?.isInit ? 'online' : (s.status === 'stopped' ? 'stopped' : (state?.status && state.status !== 'online' ? state.status : (s.status === 'online' ? 'disconnected' : s.status)));
+  const premium = s.instance === 'premium';
+  const canCustomize = premium && premiumActive(user);
+  return {
+    id: s.id, phone: s.phone, instance: s.instance, status, createdAt: s.createdAt,
+    whatsappJid: s.whatsappJid || null, ownerJid: s.ownerJid || null,
+    holdsSlot: holdsSlot(s), canCustomize,
+    premiumExpired: premium && !canCustomize,
+    config: premium ? { ...(s.config || {}), bannerUrl: absoluteUpload(s.config?.banner) } : undefined
+  };
+};
 app.get('/api/sockets', requireAuth, (req, res) => {
-  const sockets = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.status !== 'deleted').map(s => {
-    const client = (global.conns || []).find(c => c.panelSocketId === s.id);
-    return { ...s, status: client?.isInit ? 'online' : (panelSessions.get(s.id)?.status || (s.status === 'online' ? 'disconnected' : s.status)), config: s.instance === 'premium' ? (s.config || {}) : undefined };
-  });
-  const premiumBots = sockets.filter(s => s.instance === 'premium').length;
-  const premiumSlots = Math.max(0, Number(data.users[req.user.email]?.premiumBotSlots || 0));
-  const connectedBots = sockets.filter(s => s.status === 'online').length;
-  res.json({ sockets, stats: { connectedBots, premiumBots, premiumSlots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), freeBots: sockets.filter(s => s.instance === 'free').length } });
-});
-app.delete('/api/sockets/:id', requireAuth, (req, res) => {
   data = readDB();
-  const record = data.socketRecords?.[req.params.id];
-  if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
-  global.stopSubBot?.(record.id);
-  const client = (global.conns || []).find(c => c.panelSocketId === record.id);
-  if (client) {
-    try { client.end?.(new Error('Socket desvinculado desde Nekora Panel')); } catch {}
-    try { client.ws?.close?.(); } catch {}
-    global.conns = (global.conns || []).filter(c => c.panelSocketId !== record.id);
-  }
-  try { fs.rmSync(path.resolve('Sessions/Subs', record.id), { recursive: true, force: true }); } catch (error) { console.error('[socket unlink]', error.message); }
-  record.status = 'deleted'; record.deletedAt = new Date().toISOString();
-  panelSessions.delete(record.id); save();
-  res.json({ ok: true, bots: (global.conns || []).filter(c => c.panelOwnerEmail === req.user.email && c.isInit).length });
+  const user = data.users[req.user.email];
+  const sockets = ownedRecords(req.user.email).map(s => describeSocket(s, user));
+  const counted = sockets.filter(s => s.holdsSlot);
+  const premiumBots = counted.filter(s => s.instance === 'premium').length;
+  const premiumSlots = Math.max(0, Number(user?.premiumBotSlots || 0));
+  res.json({ sockets, stats: { connectedBots: sockets.filter(s => s.status === 'online').length, premiumBots, premiumSlots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), freeBots: counted.filter(s => s.instance === 'free').length } });
 });
+
+// Apagar: detiene la conexión pero conserva la sesión, así se puede encender otra vez sin volver a vincular.
+app.post('/api/sockets/:id/stop', requireAuth, (req, res) => {
+  const record = findOwned(req, res); if (!record) return;
+  stopSubBot(record.id);
+  record.status = 'stopped'; record.stoppedAt = new Date().toISOString(); touch(record); save();
+  const state = panelSessions.get(record.id);
+  if (state) { state.status = 'stopped'; state.qrDataUrl = null; state.pairingCode = null; }
+  res.json({ ok: true, status: 'stopped' });
+});
+app.post('/api/sockets/:id/start', requireAuth, async (req, res) => {
+  const record = findOwned(req, res); if (!record) return;
+  try {
+    if (liveClient(record.id)?.isInit) return res.json({ ok: true, status: 'online' });
+    if (!hasCreds(record.id)) return res.status(409).json({ error: 'La sesión de este bot ya no está vinculada. Quítalo y vincúlalo de nuevo.' });
+    record.status = 'starting'; delete record.stoppedAt; touch(record); save();
+    panelSessions.set(record.id, { status: 'starting', qrDataUrl: null, pairingCode: null, error: null });
+    await startSubBot(null, null, '', false, record.id, '', false, panelOptionsOf(record));
+    res.json({ ok: true, status: 'starting' });
+  } catch (error) {
+    console.error('[panel socket start]', error?.stack || error);
+    record.status = 'error'; save();
+    res.status(500).json({ error: 'No se pudo encender el bot. Revisa los logs del servidor.' });
+  }
+});
+
+// Cierra la sesión en WhatsApp (quita el dispositivo vinculado). Si el bot está apagado lo enciende un momento para poder hacerlo.
+async function logoutFromWhatsApp(record) {
+  let client = liveClient(record.id);
+  if (!client?.isInit && hasCreds(record.id)) {
+    try {
+      client = await startSubBot(null, null, '', false, record.id, '', false, panelOptionsOf(record));
+      const limit = Date.now() + 20000;
+      while (client && !client.isInit && !client.ended && Date.now() < limit) await sleep(500);
+    } catch (error) { console.error('[socket unlink connect]', error?.message || error); }
+  }
+  if (!client?.isInit) return false;
+  try { await Promise.race([client.logout(), sleep(8000).then(() => { throw new Error('tiempo agotado'); })]); return true; }
+  catch (error) { console.error('[socket unlink logout]', error?.message || error); return false; }
+}
+const unlinkSocket = async (req, res) => {
+  const record = findOwned(req, res); if (!record) return;
+  const wasLinked = hasCreds(record.id) && !FAILED_STATES.has(record.status);
+  record.status = 'deleted'; record.deletedAt = new Date().toISOString(); touch(record); save(); // antes del logout: así el cierre no lo marca como "logged_out"
+  const loggedOut = wasLinked ? await logoutFromWhatsApp(record) : false;
+  stopSubBot(record.id);
+  const client = liveClient(record.id);
+  if (client) { try { client.end?.(new Error('Socket desvinculado desde el panel')); } catch {} global.conns = (global.conns || []).filter(c => c.panelSocketId !== record.id); }
+  setTimeout(() => removeSessionFiles(record.id), 1500);
+  removeLocalBanner(record.config?.banner);
+  panelSessions.delete(record.id);
+  res.json({ ok: true, loggedOut, message: loggedOut || !wasLinked ? 'Bot desvinculado.' : 'Se eliminó el bot, pero no se pudo contactar a WhatsApp. Quita el dispositivo en WhatsApp → Dispositivos vinculados.' });
+};
+app.post('/api/sockets/:id/unlink', requireAuth, unlinkSocket);
+app.delete('/api/sockets/:id', requireAuth, unlinkSocket);
+// Personalización: solo bots Premium con suscripción activa. Los sockets gratuitos no pueden cambiar nada de esto.
+const requireCustomizable = (req, res, record) => {
+  if (record.instance !== 'premium') { res.status(403).json({ error: 'Los sockets gratuitos no se pueden personalizar. Crea un bot Premium para editar su banner, moneda y prefijo.' }); return false; }
+  if (!premiumActive(data.users[req.user.email])) { res.status(403).json({ error: 'Tu suscripción Premium venció. Renueva para volver a personalizar este bot.' }); return false; }
+  return true;
+};
 app.put('/api/sockets/:id/config', requireAuth, (req, res) => {
-  const record = data.socketRecords?.[req.params.id];
-  if (!record || record.email !== req.user.email) return res.status(404).json({ error: 'Socket no encontrado.' });
-  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) return res.status(403).json({ error: 'La personalización requiere un bot Premium y una suscripción activa.' });
-  const { name, currency, prefix, banner, ownerPhone } = req.body || {};
-  if (ownerPhone !== undefined) { const owner = normalizePhone(ownerPhone); if (owner.length < 8 || owner.length > 15) return res.status(400).json({ error: 'Número de Owner inválido.' }); record.ownerJid = owner + '@s.whatsapp.net'; }
-  const config = record.config || {};
-  if (name !== undefined) config.name = String(name).slice(0, 40);
-  if (currency !== undefined) config.currency = String(currency).slice(0, 16);
-  if (prefix !== undefined) config.prefix = String(prefix).slice(0, 8);
-  if (banner !== undefined && String(banner).startsWith('/uploads/')) config.banner = String(banner);
-  record.config = config;
-  const client = (global.conns || []).find(c => c.panelSocketId === record.id);
-  if (client?.user?.id) {
+  const record = findOwned(req, res); if (!record) return;
+  if (!requireCustomizable(req, res, record)) return;
+  const { name, longName, currency, prefix, banner, ownerPhone, link } = req.body || {};
+  const config = { ...(record.config || {}) };
+  if (name !== undefined) {
+    const short = String(name).replace(/\s+/g, '').slice(0, 24);
+    if (!short) return res.status(400).json({ error: 'Escribe un nombre para el bot (sin espacios).' });
+    config.name = short;
+  }
+  if (longName !== undefined) config.longName = String(longName).trim().slice(0, 40);
+  if (currency !== undefined) {
+    const value = String(currency).trim().slice(0, 16);
+    if (!value) return res.status(400).json({ error: 'Escribe el nombre de la moneda.' });
+    config.currency = value;
+  }
+  if (prefix !== undefined) {
+    const value = String(prefix).trim().slice(0, 12);
+    if (parsePrefix(value) === null) return res.status(400).json({ error: 'Prefijo inválido: usa símbolos o emojis (máximo 6), o escribe "noprefix" / "reset".' });
+    config.prefix = value; config.prefixSource = 'web';
+  }
+  if (link !== undefined) {
+    const value = String(link).trim();
+    if (value && (!/^https?:\/\/[^\s<>]+$/i.test(value) || value.length > 300)) return res.status(400).json({ error: 'El enlace debe empezar por http:// o https://.' });
+    config.link = value;
+  }
+  if (banner !== undefined) {
+    const value = String(banner).trim();
+    if (value && BANNER_FILE.test(value)) { if (!fs.existsSync(path.join(UPLOAD_DIR, path.basename(value)))) return res.status(400).json({ error: 'La imagen del banner ya no existe en el servidor. Súbela de nuevo.' }); }
+    else if (value && (!/^https?:\/\/[^\s<>]+$/i.test(value) || value.length > 500)) return res.status(400).json({ error: 'Banner inválido: sube una imagen o pega un enlace http(s).' });
+    if (config.banner !== value) removeLocalBanner(config.banner);
+    config.banner = value;
+  }
+  if (ownerPhone !== undefined && String(ownerPhone).trim() !== '') {
+    const owner = normalizePhone(ownerPhone);
+    if (owner.length < 8 || owner.length > 15) return res.status(400).json({ error: 'Número de Owner inválido.' });
+    record.ownerJid = owner + '@s.whatsapp.net';
+  }
+  record.config = config; touch(record);
+  const client = liveClient(record.id);
+  let applied = false;
+  if (client?.isInit && client.user?.id) {
     const jid = client.user.id.split(':')[0] + '@s.whatsapp.net';
     if (record.ownerJid) db.updateSettings(jid, 'owner', record.ownerJid);
-    for (const [key, value] of Object.entries({ namebot2: config.name, currency: config.currency, prefijo: config.prefix, banner: config.banner })) if (value) db.updateSettings(jid, key, value);
+    for (const [key, value] of Object.entries(settingsFromConfig(config))) db.updateSettings(jid, key, value);
+    client.panelConfig = config; client.panelOwnerJid = record.ownerJid; applied = true;
   }
-  save(); res.json({ ok: true, config });
+  save();
+  res.json({ ok: true, applied, config: { ...config, bannerUrl: absoluteUpload(config.banner) }, message: applied ? 'Cambios guardados y aplicados al bot.' : 'Cambios guardados. Se aplicarán cuando el bot se encienda.' });
 });
 app.post('/api/sockets/:id/banner', requireAuth, upload.single('image'), (req, res) => {
+  const discard = () => { if (req.file) fs.rmSync(req.file.path, { force: true }); };
+  data = readDB();
   const record = data.socketRecords?.[req.params.id];
-  if (!record || record.email !== req.user.email) { if (req.file) fs.unlinkSync(req.file.path); return res.status(404).json({ error: 'Socket no encontrado.' }); }
-  if (record.instance !== 'premium' || !premiumActive(data.users[req.user.email])) { if (req.file) fs.unlinkSync(req.file.path); return res.status(403).json({ error: 'La personalización de banner requiere un bot Premium y una suscripción activa.' }); }
+  if (!record || record.email !== req.user.email || record.status === 'deleted') { discard(); return res.status(404).json({ error: 'Socket no encontrado.' }); }
+  if (!requireCustomizable(req, res, record)) { discard(); return; }
   if (!req.file) return res.status(400).json({ error: 'Sube una imagen PNG, JPG, WEBP o GIF de máximo 5 MB.' });
   const localUrl = '/uploads/' + req.file.filename;
-  record.config ||= {}; record.config.banner = localUrl; save();
-  res.json({ ok: true, url: localUrl, absoluteUrl: publicBaseUrl(req) + localUrl });
+  res.json({ ok: true, url: localUrl, absoluteUrl: absoluteUpload(localUrl) || publicBaseUrl(req) + localUrl });
 });
 
 /* legacy socket listing replaced by account-scoped panel records */
@@ -342,7 +479,7 @@ app.get('/api/sockets-legacy', requireAuth, (req, res) => {
   const sockets = (global.conns || []).map(c => ({ id: c.userId || c.user?.id || 'unknown', status: c.isInit ? 'online' : 'connecting', premium: Boolean(data.users[req.user.email]?.plan === 'premium') }));
   res.json({ sockets });
 });
-app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => { data = readDB(); return res.json({ users: Object.values(data.users).map(u => { const premiumBots = Object.values(data.socketRecords || {}).filter(s => s.email === u.email && s.instance === 'premium' && s.status !== 'deleted').length; const premiumSlots = Math.max(0, Number(u.premiumBotSlots || 0)); return { email: u.email, name: u.name, plan: u.plan, tokens: u.tokens || 0, premiumSlots, premiumBots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), lastLogin: u.lastLogin }; }), tokens: Object.values(data.tokens).map(t => ({ code: t.code, status: t.usedBy ? 'used' : 'available', usedBy: t.usedBy || null, durationDays: t.durationDays || 30, createdAt: t.createdAt })), payments: data.payments, paypal: { mode: data.settings.paypalMode, clientId: data.settings.paypalClientId, clientSecretConfigured: Boolean(data.settings.paypalClientSecret), currency: data.settings.currency, prices: data.settings.prices } }); });
+app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => { data = readDB(); return res.json({ users: Object.values(data.users).map(u => { const premiumBots = slotRecords(u.email).filter(s => s.instance === 'premium').length; const premiumSlots = Math.max(0, Number(u.premiumBotSlots || 0)); return { email: u.email, name: u.name, plan: u.plan, tokens: u.tokens || 0, premiumSlots, premiumBots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), lastLogin: u.lastLogin }; }), tokens: Object.values(data.tokens).map(t => ({ code: t.code, status: t.usedBy ? 'used' : 'available', usedBy: t.usedBy || null, durationDays: t.durationDays || 30, createdAt: t.createdAt })), payments: data.payments, paypal: { mode: data.settings.paypalMode, clientId: data.settings.paypalClientId, clientSecretConfigured: Boolean(data.settings.paypalClientSecret), currency: data.settings.currency, prices: data.settings.prices } }); });
 app.put('/api/admin/paypal', requireAuth, requireAdmin, (req, res) => {
   const { mode, clientId, clientSecret, currency, prices } = req.body || {};
   if (!['sandbox', 'live'].includes(mode)) return res.status(400).json({ error: 'Modo PayPal inválido.' });
@@ -376,7 +513,7 @@ app.post('/api/tokens/redeem', requireAuth, (req, res) => {
   user.plan = 'premium';
   user.premiumUntil = new Date(Math.max(Date.now(), previous) + Number(token.durationDays || 30) * 86400000).toISOString();
   user.premiumBotSlots = Math.max(0, Number(user.premiumBotSlots || 0)) + Math.max(1, Number(token.botSlots || 1));
-  const premiumBots = Object.values(data.socketRecords || {}).filter(s => s.email === req.user.email && s.instance === 'premium' && s.status !== 'deleted').length;
+  const premiumBots = slotRecords(req.user.email).filter(s => s.instance === 'premium').length;
   save(); res.json({ ok: true, plan: user.plan, premiumUntil: user.premiumUntil, premiumBotSlots: user.premiumBotSlots, premiumBots, availablePremiumSlots: Math.max(0, user.premiumBotSlots - premiumBots) });
 });
 

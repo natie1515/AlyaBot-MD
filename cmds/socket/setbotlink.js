@@ -1,4 +1,5 @@
 import db from "#db"
+import { syncPanelConfig } from "#premium"
 export default {
   command: ['setlink', 'setbotlink'],
   category: 'socket',
@@ -21,6 +22,7 @@ export default {
     config.link = value
 
     await db.updateSettings(idBot, 'link', config.link)
+    syncPanelConfig(sock, { link: config.link })
     return msg.reply(`✎ Se cambió el enlace del Socket correctamente.`)
   },
 };

@@ -1,5 +1,6 @@
 import db from "#db"
 import { saveLocal } from '#localupload'
+import { syncPanelConfig } from '#premium'
 
 async function saveBanner(buffer, mime) {
   return saveLocal(buffer, mime, { prefix: 'banner' })
@@ -22,6 +23,7 @@ export default {
     if (value.startsWith('http')) {
       config.banner = value
       await db.updateSettings(idBot, 'banner', config.banner)
+      syncPanelConfig(sock, { banner: config.banner })
       return msg.reply(`❖ Se ha actualizado el banner de *${config.namebot2}*!`)
     }
 
@@ -37,6 +39,7 @@ export default {
     config.banner = link
 
     await db.updateSettings(idBot, 'banner', config.banner)
+    syncPanelConfig(sock, { banner: config.banner })
     return msg.reply(`❖ Se ha actualizado el banner de *${config.namebot2}*!`)
   },
 }

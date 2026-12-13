@@ -1,21 +1,13 @@
 import db from "#db"
 import fs from 'fs';
 import path from 'path';
-import {jidDecode} from 'baileys';
 
 export default {
   command: ['logout'],
   category: 'socket',
     run: async ({ msg, sock, args, command, text, usedPrefix: prefix }) => {
-    const rawId = sock.user?.id || ''
-    const decoded = jidDecode(rawId)
-    const cleanId = decoded?.user || rawId.split('@')[0]
-
-    const sessionTypes = ['Subs']
-    const basePath = 'Sessions'
-    const sessionPath = sessionTypes
-      .map((type) => path.join(basePath, type, cleanId))
-      .find((p) => fs.existsSync(p))
+    // Los sockets creados desde el panel usan una carpeta con id propio (no el número), por eso se usa la ruta real de la sesión.
+    const sessionPath = sock.sessionFolder && fs.existsSync(sock.sessionFolder) ? sock.sessionFolder : null
 
     if (!sessionPath) {
       return msg.reply('✎ Este comando solo puede ser usado desde una instancia de Sub-Bot.')

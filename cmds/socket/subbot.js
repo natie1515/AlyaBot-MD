@@ -10,6 +10,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import chalk from 'chalk';
 import { smsg, patchGroupMetadata } from '#serialize';
+import { isPremiumSocket, settingsFromConfig } from '#premium';
 
 const filename = fileURLToPath(import.meta.url);
 const dirname = path.dirname(filename);
@@ -95,7 +96,7 @@ export async function startSubBot(
     try {
       const panelDB = JSON.parse(fs.readFileSync(path.resolve('data/panel-data.json'), 'utf8'));
       const saved = panelDB.socketRecords?.[id];
-      if (saved) panelOptions = { socketId: saved.id, ownerEmail: saved.email, ownerJid: saved.ownerJid, tier: saved.instance, config: saved.config || {} };
+      if (saved && saved.status !== 'deleted') panelOptions = { socketId: saved.id, ownerEmail: saved.email, ownerJid: saved.ownerJid, tier: saved.instance, config: saved.instance === 'premium' ? (saved.config || {}) : {} };
     } catch {}
   }
   const sessionFolder = `./Sessions/Subs/${id}`;
@@ -195,14 +196,13 @@ export async function startSubBot(
         try {
           const socketSettings = await db.getSettings(botDir);
           if (clientes.panelOwnerJid) await db.updateSettings(botDir, 'owner', clientes.panelOwnerJid);
-          const cfg = clientes.panelConfig || {};
-          for (const [key, value] of Object.entries({ namebot2: cfg.name, currency: cfg.currency, banner: cfg.banner })) {
-            if (value !== undefined && value !== null && String(value).trim()) await db.updateSettings(botDir, key, value);
-          }
-          // El prefijo elegido con #setbotprefix tiene prioridad y debe sobrevivir
-          // a los reinicios; el panel solo establece el prefijo inicial.
-          if (!socketSettings.prefijoPersonalizado && cfg.prefix !== undefined && cfg.prefix !== null && String(cfg.prefix).trim()) {
-            await db.updateSettings(botDir, 'prefijo', cfg.prefix);
+          // Solo un socket Premium con suscripción activa aplica la personalización guardada en el panel.
+          if (isPremiumSocket(clientes)) {
+            const cfg = clientes.panelConfig || {};
+            const settings = settingsFromConfig(cfg);
+            // Un prefijo elegido con #setbotprefix sobrevive a los reinicios; solo lo pisa una edición hecha desde la web.
+            if (socketSettings.prefijoPersonalizado && cfg.prefixSource !== 'web') delete settings.prefijo;
+            for (const [key, value] of Object.entries(settings)) await db.updateSettings(botDir, key, value);
           }
           clientes.panelSettingsId = botDir;
         } catch (error) { console.error('[panel socket config]', error?.message || error); }

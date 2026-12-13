@@ -15,6 +15,7 @@ import "#db";
 import { startSubBot } from '#subs';
 import db from '#db';
 import '#panel';
+import { isSocketStopped } from '#premium';
 
 const log = {
   info: (msg) => console.log(chalk.bgBlue.white.bold(` INFO `), chalk.white(msg)),
@@ -64,6 +65,7 @@ async function loadBots() {
       if (!fs.existsSync(credsPath)) continue;
       if (global.conns.some((conn) => conn.userId === userId)) continue;
       if (reconnecting.has(userId)) continue;
+      if (isSocketStopped(userId)) continue; // apagado o desvinculado desde el panel
       try {
         reconnecting.add(userId);
         await starter(null, null, '', false, userId, '');

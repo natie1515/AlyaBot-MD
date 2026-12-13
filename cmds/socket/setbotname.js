@@ -1,4 +1,5 @@
 import db from "#db"
+import { syncPanelConfig } from "#premium"
 export default {
   command: ['setbotname', 'setname'],
   category: 'socket',
@@ -19,6 +20,7 @@ export default {
 
    await db.updateSettings(idBot, 'namebot2', config.namebot2)
    await db.updateSettings(idBot, 'namebot', config.namebot)
+   syncPanelConfig(sock, { name: config.namebot2, longName: config.namebot })
     return msg.reply(`✤ El nombre del bot ha sido actualizado!\n\n❒ Nombre corto: *${short.trim()}*\n❒ Nombre largo: *${long.trim()}*`)
   },
 };

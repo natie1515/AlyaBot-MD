@@ -1,4 +1,5 @@
 import db from "#db"
+import { syncPanelConfig } from "#premium"
 
 export default {
   command: ['setbotowner'],
@@ -22,6 +23,7 @@ const esCambio = anteriorOwner && anteriorOwner.endsWith('@s.whatsapp.net')
 config.owner = who
 
 await db.updateSettings(idBot, 'owner', config.owner)
+syncPanelConfig(sock, { ownerJid: config.owner })
 
 const mensaje = esCambio
   ? `✤ El dueño del bot ha sido cambiado de @${anteriorOwner.split('@')[0]} a @${who.split('@')[0]}!`

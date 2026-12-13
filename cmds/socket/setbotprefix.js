@@ -1,4 +1,5 @@
 import db from "#db"
+import { syncPanelConfig } from "#premium"
 import GraphemeSplitter from 'grapheme-splitter'
 
 export default {
@@ -31,6 +32,7 @@ export default {
       config.prefijo = defaultPrefix
       await db.updateSettings(idBot, 'prefijo', config.prefijo)
       await db.updateSettings(idBot, 'prefijoPersonalizado', true)
+      syncPanelConfig(sock, { prefix: 'reset', prefixSource: 'command' })
       return sock.reply(msg.chat, `❖ Se han restaurado los prefijos predeterminados: *${defaultPrefix.join(' ')}*`, msg)
     }
 
@@ -38,6 +40,7 @@ export default {
       config.prefijo = 1
       await db.updateSettings(idBot, 'prefijo', config.prefijo)
       await db.updateSettings(idBot, 'prefijoPersonalizado', true)
+      syncPanelConfig(sock, { prefix: 'noprefix', prefixSource: 'command' })
       return msg.reply(`❖ Se cambió al modo sin prefijos para el Socket correctamente.`)
     }
 
@@ -61,6 +64,7 @@ export default {
     config.prefijo = lista
     await db.updateSettings(idBot, 'prefijo', config.prefijo)
     await db.updateSettings(idBot, 'prefijoPersonalizado', true)
+    syncPanelConfig(sock, { prefix: lista.join(''), prefixSource: 'command' })
     return sock.reply(msg.chat, `✤ Se cambió el prefijo del Socket a *${lista.join(' ')}* correctamente.`, msg)
   },
 }
