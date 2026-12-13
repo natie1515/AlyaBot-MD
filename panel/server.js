@@ -60,7 +60,7 @@ const upload = multer({ storage: multer.diskStorage({ destination: (_req, _file,
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const defaultPanelData = () => ({ users: {}, tokens: {}, payments: [], socketRecords: {}, emailTokens: {}, settings: { paypalMode: process.env.PAYPAL_MODE || 'sandbox', paypalClientId: process.env.PAYPAL_CLIENT_ID || '', paypalClientSecret: process.env.PAYPAL_CLIENT_SECRET || '', currency: process.env.PAYPAL_CURRENCY || 'USD', prices: { month: '2.55', twoMonths: '4.80', year: '27.38' } } });
 const readDB = () => {
-  const root = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  const root = fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : db.db;
   if (root.panelData && typeof root.panelData === 'object') return root.panelData;
   if (fs.existsSync(LEGACY_DB_FILE)) {
     const legacy = JSON.parse(fs.readFileSync(LEGACY_DB_FILE, 'utf8'));
@@ -97,8 +97,9 @@ global.panelSocketStatus = (socketId, status) => {
   if (state) state.status = status;
 };
 const save = () => {
-  const root = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  const root = fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : db.db;
   root.panelData = data;
+  db.db.panelData = data;
   const tmp = DB_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(root, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, DB_FILE);
