@@ -29,15 +29,15 @@ export default {
 
     if (value.toLowerCase() === 'reset') {
       config.prefijo = defaultPrefix
-
-   await db.updateSettings(idBot, 'prefijo', config.prefijo)
+      await db.updateSettings(idBot, 'prefijo', config.prefijo)
+      await db.updateSettings(idBot, 'prefijoPersonalizado', true)
       return sock.reply(msg.chat, `❖ Se han restaurado los prefijos predeterminados: *${defaultPrefix.join(' ')}*`, msg)
     }
 
     if (value.toLowerCase() === 'noprefix') {
       config.prefijo = 1
-
-   await db.updateSettings(idBot, 'prefijo', config.prefijo)
+      await db.updateSettings(idBot, 'prefijo', config.prefijo)
+      await db.updateSettings(idBot, 'prefijoPersonalizado', true)
       return msg.reply(`❖ Se cambió al modo sin prefijos para el Socket correctamente.`)
     }
 
@@ -59,8 +59,8 @@ export default {
     }
 
     config.prefijo = lista
-
-   await db.updateSettings(idBot, 'prefijo', config.prefijo)
+    await db.updateSettings(idBot, 'prefijo', config.prefijo)
+    await db.updateSettings(idBot, 'prefijoPersonalizado', true)
     return sock.reply(msg.chat, `✤ Se cambió el prefijo del Socket a *${lista.join(' ')}* correctamente.`, msg)
   },
 }
