@@ -51,7 +51,7 @@ export default {
 • ⊙ϟ | Developer ▮▮ ✿
 — ${
         owner
-          ? !isNaN(owner.replace(/@s\\.whatsapp\\.net$/, ''))
+          ? !isNaN(owner.replace(/@s\.whatsapp\.net$/, ''))
             ? `${own.name}`
             : owner
           : 'Oculto por privacidad'
@@ -94,7 +94,7 @@ ${String.fromCharCode(8206).repeat(4000)}`;
 
       if (categoryArg && !availableCategories.includes(categoryArg)) {
         return msg.reply(
-          `《✤》 La categoría *${categoryArg}* no fue encontrada.\\n\\n> Categorías disponibles:\\n${availableCategories.map(c => `› ${prefix}${c}`).join('\\n')}`
+          `《✤》 La categoría *${categoryArg}* no fue encontrada.\n\n> Categorías disponibles:\n${availableCategories.map(c => `› ${prefix}${c}`).join('\n')}`
         );
       }
 
@@ -108,20 +108,20 @@ ${String.fromCharCode(8206).repeat(4000)}`;
         const description = categoryDescriptions[category.toLowerCase()]
           || `Comandos de ${catName.toLowerCase()}.`;
 
-        menu += `\\n\\n${topBorder}\\n✐ CATEGORÍA ${catName}\\n\\n> 〄 ${description}\\n\\n`;
+        menu += `\n\n${topBorder}\n✐ CATEGORÍA ${catName}\n\n> 〄 ${description}\n\n`;
 
         cmds.forEach((cmd) => {
           const aliases = (cmd.alias || [])
             .map((a) => {
-              const aliasClean = a.split(/[\\/#!+.\\-]+/).pop().toLowerCase();
+              const aliasClean = a.split(/[\/#!+.\-]+/).pop().toLowerCase();
               return `${prefix}${aliasClean}`;
             })
             .join(' • ');
-          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\\n\\n`;
-          menu += `> 〄 _${cmd.desc}_\\n\\n`;
+          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\n\n`;
+          menu += `> 〄 _${cmd.desc}_\n\n`;
         });
 
-        menu += `${bottomBorder}\\n`;
+        menu += `${bottomBorder}\n`;
       }
 
       const isVideo =
