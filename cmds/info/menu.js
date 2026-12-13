@@ -39,7 +39,7 @@ export default {
 : ̗̀❀ ᴇɴʟᴀᴄᴇ › ${links || 'No configurado'}
 : ̗̀☄︎ ᴅᴇᴠᴇʟᴏᴘᴇʀ › ${
         owner
-          ? !isNaN(owner.replace(/@s\\.whatsapp\\.net$/, ''))
+          ? !isNaN(owner.replace(/@s\.whatsapp\.net$/, ''))
             ? `${own.name}`
             : owner
           : 'Oculto por privacidad'
@@ -102,7 +102,7 @@ ${String.fromCharCode(8206).repeat(4000)}`;
         cmds.forEach((cmd) => {
           const aliases = (cmd.alias || [])
             .map((a) => {
-              const aliasClean = a.split(/[\\/#!+.\\-]+/).pop().toLowerCase();
+              const aliasClean = a.split(/[\/#!+.\-]+/).pop().toLowerCase();
               return `${prefix}${aliasClean}`;
             })
             .join(' • ');
