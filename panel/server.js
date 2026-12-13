@@ -50,18 +50,34 @@ const createOAuth = redirectUrl => GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET
   ? new OAuth2Client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, redirectUrl + '/auth/google/callback')
   : null;
 const DATA_DIR = path.resolve('data');
-const DB_FILE = path.join(DATA_DIR, 'panel-data.json');
+const DB_FILE = path.resolve('database.json');
+const LEGACY_DB_FILE = path.join(DATA_DIR, 'panel-data.json');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 app.use('/uploads', express.static(UPLOAD_DIR, { fallthrough: false, maxAge: '7d' }));
 const panelSessions = new Map();
 const upload = multer({ storage: multer.diskStorage({ destination: (_req, _file, cb) => cb(null, UPLOAD_DIR), filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname).toLowerCase()) }), limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, /^image\/(png|jpeg|webp|gif)$/.test(file.mimetype)) });
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const defaultPanelData = () => ({ users: {}, tokens: {}, payments: [], socketRecords: {}, emailTokens: {}, settings: { paypalMode: process.env.PAYPAL_MODE || 'sandbox', paypalClientId: process.env.PAYPAL_CLIENT_ID || '', paypalClientSecret: process.env.PAYPAL_CLIENT_SECRET || '', currency: process.env.PAYPAL_CURRENCY || 'USD', prices: { month: '2.55', twoMonths: '4.80', year: '27.38' } } });
 const readDB = () => {
-  try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
-  catch { return { users: {}, tokens: {}, payments: [], socketRecords: {}, settings: { paypalMode: process.env.PAYPAL_MODE || 'sandbox', paypalClientId: process.env.PAYPAL_CLIENT_ID || '', paypalClientSecret: process.env.PAYPAL_CLIENT_SECRET || '', currency: process.env.PAYPAL_CURRENCY || 'USD', prices: { month: '2.55', twoMonths: '4.80', year: '27.38' } } }; }
+  const root = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  if (root.panelData && typeof root.panelData === 'object') return root.panelData;
+  if (fs.existsSync(LEGACY_DB_FILE)) {
+    const legacy = JSON.parse(fs.readFileSync(LEGACY_DB_FILE, 'utf8'));
+    root.panelData = legacy;
+    const tmp = DB_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(root, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, DB_FILE);
+    return legacy;
+  }
+  return defaultPanelData();
 };
-let data = readDB();
+let data;
+try { data = readDB(); }
+catch (error) {
+  console.error('[PANEL DB] No se pudo leer database.json; se inicia con datos vacíos sin sobrescribir el archivo:', error.message);
+  data = defaultPanelData();
+}
 data.settings ||= {};
 data.emailTokens ||= {};
 data.users ||= {};
@@ -80,7 +96,13 @@ global.panelSocketStatus = (socketId, status) => {
   const state = panelSessions.get(socketId);
   if (state) state.status = status;
 };
-const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(tmp, DB_FILE); };
+const save = () => {
+  const root = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  root.panelData = data;
+  const tmp = DB_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(root, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, DB_FILE);
+};
 const b64 = v => Buffer.from(JSON.stringify(v)).toString('base64url');
 const sign = v => crypto.createHmac('sha256', SESSION_SECRET || 'missing-session-secret').update(v).digest('base64url');
 const cookie = (res, value) => res.setHeader('Set-Cookie', 'alya_session=' + value + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800');
