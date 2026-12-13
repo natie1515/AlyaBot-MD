@@ -241,6 +241,9 @@ export async function startSubBot(
       clientes.isInit = false;
       botReady = false;
       dropConn(clientes);
+      // Reflejar la desconexión inmediatamente en el panel; si no, panelSessions
+      // puede conservar 'online' y el contador seguirá incluyendo este SubBot.
+      global.panelSocketStatus?.(clientes.panelSocketId, 'disconnected');
       if (clientes.ended) return;
 
       const restart = (delay) => {
