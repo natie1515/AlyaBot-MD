@@ -251,6 +251,30 @@ const pruneStale = email => {
   }
   if (changed) save();
 };
+// Owner del bot: convierte un socket gratuito en Premium por N meses (30 días cada uno). El Premium es de la cuenta del panel dueña del bot.
+global.panelGrantSocketPremium = ({ phone, socketId, months }) => {
+  data = readDB();
+  const digits = String(phone || '').replace(/\D/g, '');
+  const record = Object.values(data.socketRecords || {}).find(s => s.status !== 'deleted' && holdsSlot(s) && (s.id === socketId || (digits && (s.phone === digits || String(s.whatsappJid || '').startsWith(digits + '@')))));
+  if (!record) return { ok: false, error: 'No encontré ese bot entre los sockets vinculados del panel.' };
+  const user = data.users[record.email];
+  if (!user) return { ok: false, error: 'La cuenta del panel dueña de ese bot ya no existe.' };
+  const wasFree = record.instance !== 'premium';
+  let slotsAdded = 0;
+  if (wasFree) {
+    record.instance = 'premium'; record.config ||= {};
+    const premiumCount = slotRecords(record.email).filter(s => s.instance === 'premium').length;
+    const slots = Math.max(0, Number(user.premiumBotSlots || 0));
+    if (premiumCount > slots) { user.premiumBotSlots = premiumCount; slotsAdded = premiumCount - slots; }
+  }
+  const base = Math.max(Date.now(), Date.parse(user.premiumUntil || '') || 0);
+  user.plan = 'premium';
+  user.premiumUntil = new Date(base + months * 30 * 86400000).toISOString();
+  touch(record); save();
+  const live = liveClient(record.id);
+  if (live) { live.panelTier = 'premium'; live.panelConfig = record.config || {}; }
+  return { ok: true, phone: record.phone, email: record.email, wasFree, slotsAdded, premiumUntil: user.premiumUntil };
+};
 const findOwned = (req, res) => {
   data = readDB();
   const record = data.socketRecords?.[req.params.id];
