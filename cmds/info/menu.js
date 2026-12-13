@@ -12,18 +12,28 @@ export default {
       const botSettings = await db.getSettings(botId);
       const botname = botSettings.namebot || '';
       const botname2 = botSettings.namebot2 || '';
-      const banner = botSettings.banner || '';
       const owner = botSettings.owner || '';
       const links = botSettings.link || '';
-      const link = global.publicUrl || `https://senkosan.skyultraplus.online`
+      const link = global.publicUrl || `https://senkosan.skyultraplus.online`;
 
       const oficialId = global?.sock
         ? global.sock.user.id.split(':')[0] + '@s.whatsapp.net'
         : '';
       const isOficialBot = botId === oficialId;
+      const isPremium = isPremiumSocket(sock);
+
+      // Los SubBots gratis siempre utilizan el banner del bot principal.
+      // Así, cualquier cambio en la foto/banner principal se refleja en sus menús.
+      const mainBotSettings = !isOficialBot && !isPremium && oficialId
+        ? await db.getSettings(oficialId)
+        : null;
+      const banner = !isOficialBot && !isPremium
+        ? (mainBotSettings?.banner || '')
+        : (botSettings.banner || '');
+
       const botType = isOficialBot
         ? '𝐎𝐰𝐧𝐞𝐫'
-        : isPremiumSocket(sock)
+        : isPremium
           ? '𝐒𝐨𝐜𝐤𝐞𝐭 𝐏𝐫𝐞𝐦𝐢𝐮𝐦'
           : '𝐒𝐨𝐜𝐤𝐞𝐭 𝐆𝐫𝐚𝐭𝐢𝐬';
 
@@ -41,7 +51,7 @@ export default {
 • ⊙ϟ | Developer ▮▮ ✿
 — ${
         owner
-          ? !isNaN(owner.replace(/@s\.whatsapp\.net$/, ''))
+          ? !isNaN(owner.replace(/@s\\.whatsapp\\.net$/, ''))
             ? `${own.name}`
             : owner
           : 'Oculto por privacidad'
@@ -84,7 +94,7 @@ ${String.fromCharCode(8206).repeat(4000)}`;
 
       if (categoryArg && !availableCategories.includes(categoryArg)) {
         return msg.reply(
-          `《✤》 La categoría *${categoryArg}* no fue encontrada.\n\n> Categorías disponibles:\n${availableCategories.map(c => `› ${prefix}${c}`).join('\n')}`
+          `《✤》 La categoría *${categoryArg}* no fue encontrada.\\n\\n> Categorías disponibles:\\n${availableCategories.map(c => `› ${prefix}${c}`).join('\\n')}`
         );
       }
 
@@ -98,20 +108,20 @@ ${String.fromCharCode(8206).repeat(4000)}`;
         const description = categoryDescriptions[category.toLowerCase()]
           || `Comandos de ${catName.toLowerCase()}.`;
 
-        menu += `\n\n${topBorder}\n✐ CATEGORÍA ${catName}\n\n> 〄 ${description}\n\n`;
+        menu += `\\n\\n${topBorder}\\n✐ CATEGORÍA ${catName}\\n\\n> 〄 ${description}\\n\\n`;
 
         cmds.forEach((cmd) => {
           const aliases = (cmd.alias || [])
             .map((a) => {
-              const aliasClean = a.split(/[\/#!+.\-]+/).pop().toLowerCase();
+              const aliasClean = a.split(/[\\/#!+.\\-]+/).pop().toLowerCase();
               return `${prefix}${aliasClean}`;
             })
             .join(' • ');
-          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\n\n`;
-          menu += `> 〄 _${cmd.desc}_\n\n`;
+          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\\n\\n`;
+          menu += `> 〄 _${cmd.desc}_\\n\\n`;
         });
 
-        menu += `${bottomBorder}\n`;
+        menu += `${bottomBorder}\\n`;
       }
 
       const isVideo =
