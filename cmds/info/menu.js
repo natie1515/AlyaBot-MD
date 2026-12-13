@@ -1,6 +1,7 @@
 import db from "#db";
 import { commands } from '../../lib/system/comandos.js';
 import { linksPreview } from '#serialize';
+import { isPremiumSocket } from '#premium';
 
 export default {
   command: ['allmenu', 'help', 'menu'],
