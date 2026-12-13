@@ -203,7 +203,15 @@ app.get('/api/me', requireAuth, (req, res) => {
   res.json({ user: { ...user, passwordHash: undefined, premiumBotSlots: premiumSlots, isAdmin: req.user.email === ADMIN_EMAIL }, stats: { bots, totalBots: owned.length, premiumBots, premiumSlots, availablePremiumSlots: Math.max(0, premiumSlots - premiumBots), commands: global.comandos?.size || 0, users: Object.keys(data.users).length } });
 });
 
-const normalizePhone = value => String(value || '').replace(/\D/g, '');
+const normalizePhone = value => {
+  let s = String(value || '').replace(/\D/g, '');
+  if (!s) return '';
+  if (s.startsWith('0')) s = s.replace(/^0+/, '');
+  if (s.length === 10 && s.startsWith('3')) s = '57' + s;
+  if (s.startsWith('52') && !s.startsWith('521') && s.length >= 12) s = '521' + s.slice(2);
+  if (s.startsWith('54') && !s.startsWith('549') && s.length >= 11) s = '549' + s.slice(2);
+  return s;
+};
 const PREMIUM_GRACE_MS = 24 * 60 * 60 * 1000;
 const premiumActive = user => user?.plan === 'premium' && (!user.premiumUntil || new Date(user.premiumUntil).getTime() + PREMIUM_GRACE_MS > Date.now());
 app.post('/api/sockets/start', requireAuth, async (req, res) => {
