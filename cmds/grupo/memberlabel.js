@@ -1,14 +1,22 @@
 export default {
-  command: ['memberlabel', 'tagadmin', 'insignia'],
+  command: ['insignia', 'tagadmin'],
   category: 'grupo',
-  use: '.tagadmin',
+  use: '.insignia',
 
   async run({ msg, sock, args }) {
-    const chat = msg.key.remoteJid
     const label = args.join(' ') || 'admin'
 
-    await sock.updateMemberLabel(chat, label)
+    await sock.relayMessage(msg.chat, {
+      protocolMessage: {
+        type: 30,
+        memberLabel: {
+          label,
+          labelTimestamp: Math.floor(Date.now() / 1000),
+          showAdminBadge: true
+        }
+      }
+    }, {})
 
-    await msg.reply(`✅ Etiqueta actualizada: ${label}`)
+    await msg.reply('✅ Solicitud de etiqueta enviada.')
   }
 }
