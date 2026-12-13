@@ -2,7 +2,33 @@ import db from "#db"
 import fs from 'fs'
 import fetch from 'node-fetch'
 import exif from '../../lib/exif.js'
+import { downloadContentFromMessage } from 'baileys'
+
 const { writeExif } = exif
+
+// Descarga robusta para mensajes propios y medios citados (mismo flujo que #asticker).
+async function downloadStickerMedia(node, mime) {
+  if (!node) return null
+  try {
+    const buffer = await node.download?.()
+    if (buffer?.length) return buffer
+  } catch (error) {
+    console.error('[STICKER download node]', error?.message || error)
+  }
+
+  try {
+    const media = node.msg || node.content || node
+    const type = /video/i.test(mime) ? 'video' : /webp/i.test(mime) ? 'sticker' : 'image'
+    const stream = await downloadContentFromMessage(media, type)
+    const chunks = []
+    for await (const chunk of stream) chunks.push(chunk)
+    const buffer = Buffer.concat(chunks)
+    if (buffer.length) return buffer
+  } catch (error) {
+    console.error('[STICKER download stream]', error?.message || error)
+  }
+  return null
+}
 
 export default {
   command: ['sticker', 's'],
@@ -22,7 +48,7 @@ export default {
       let author = marca.length > 1 ? marca[1] : texto2
 
       if (/image/.test(mime) || /webp/.test(mime)) {
-        const buffer = await quoted.download()
+        const buffer = await downloadStickerMedia(quoted, mime)
         if (!buffer?.length) return msg.reply('❖ No pude descargar la imagen.')
         const media = { mimetype: mime, data: buffer }
         const metadata = { packname: pack, author: author, categories: [''] }
