@@ -196,8 +196,13 @@ export async function startSubBot(
           const socketSettings = await db.getSettings(botDir);
           if (clientes.panelOwnerJid) await db.updateSettings(botDir, 'owner', clientes.panelOwnerJid);
           const cfg = clientes.panelConfig || {};
-          for (const [key, value] of Object.entries({ namebot2: cfg.name, currency: cfg.currency, banner: cfg.banner, prefijo: cfg.prefix })) {
+          for (const [key, value] of Object.entries({ namebot2: cfg.name, currency: cfg.currency, banner: cfg.banner })) {
             if (value !== undefined && value !== null && String(value).trim()) await db.updateSettings(botDir, key, value);
+          }
+          // El prefijo elegido con #setbotprefix tiene prioridad y debe sobrevivir
+          // a los reinicios; el panel solo establece el prefijo inicial.
+          if (!socketSettings.prefijoPersonalizado && cfg.prefix !== undefined && cfg.prefix !== null && String(cfg.prefix).trim()) {
+            await db.updateSettings(botDir, 'prefijo', cfg.prefix);
           }
           clientes.panelSettingsId = botDir;
         } catch (error) { console.error('[panel socket config]', error?.message || error); }
