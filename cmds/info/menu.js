@@ -53,7 +53,7 @@ export default {
 > **SubBot** en nuestra web oficial:
 > ✎ ${link}
 
-${String.fromCharCode(8206).repeat(4000)}`
+${String.fromCharCode(8206).repeat(4000)}`;
 
       const categoryArg = args[0]?.toLowerCase();
       const categories = {};
