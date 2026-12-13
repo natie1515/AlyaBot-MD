@@ -29,7 +29,7 @@ export default {
 
       const own = await db.getUser(owner);
 
-      let menu = `> Hola ${botname2}, soy ${botname2}₍ᐢ..ᐢ₎
+      let menu = `> Hola ${botname || botname2}, soy ${botname2}₍ᐢ..ᐢ₎
 ¡Aquí tienes el menú de mis comandos!
 
 ࿆ㅤ໋︵ּㅤׄ⏜ּㅤ֯✿ִㅤ⃞ׄ𑁍⃞ㅤִ❀֯ㅤּ⏜ׄㅤּ︵  ࿆
