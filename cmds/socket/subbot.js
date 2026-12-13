@@ -51,6 +51,21 @@ export function stopSubBot(id, keepAttempts = false) {
 }
 global.stopSubBot = stopSubBot;
 
+/** Remove only the failed SubBot session so the owner can pair it again from zero. */
+export async function cleanupFailedSubBot(id, sessionFolder, panelOptions = null, errorMessage = 'No se pudo conectar el SubBot.') {
+  stopSubBot(id);
+  try {
+    const target = path.resolve(sessionFolder || path.join('./Sessions/Subs', id));
+    const root = path.resolve('./Sessions/Subs');
+    if (target.startsWith(root + path.sep)) fs.rmSync(target, { recursive: true, force: true });
+  } catch (error) {
+    console.error('[SUB-BOT cleanup]', error?.message || error);
+  }
+  global.panelSocketStatus?.(panelOptions?.socketId || id, 'deleted');
+  try { await panelOptions?.onPairing?.({ error: errorMessage, cleanup: true }); } catch {}
+}
+global.cleanupFailedSubBot = cleanupFailedSubBot;
+
 // A late write into a session folder that was just removed must not kill the whole bot process.
 if (!global.__subbotRejectionGuard) {
   global.__subbotRejectionGuard = true;
@@ -238,11 +253,7 @@ export async function startSubBot(
         const detail = lastDisconnect?.error?.message || lastDisconnect?.error?.output?.payload?.message || 'WhatsApp rechazó o cerró la vinculación.';
         console.error(chalk.red(`[ SUB-BOT ${id} ] WhatsApp cerró la vinculación (código ${reason}): ${detail}`));
         clientes.ended = true;
-        stopSubBot(id);
-        global.panelSocketStatus?.(clientes.panelSocketId, 'error');
-        if (panelOptions?.onPairing) {
-          try { await panelOptions.onPairing({ error: `WhatsApp cerró la vinculación (código ${reason}): ${detail}` }); } catch {}
-        }
+        await cleanupFailedSubBot(id, sessionFolder, panelOptions, `WhatsApp cerró la vinculación (código ${reason}): ${detail}`);
         return;
       }
 
@@ -252,16 +263,14 @@ export async function startSubBot(
       // Another device is using these credentials: reconnecting would only start a tug of war.
       if (reason === DisconnectReason.connectionReplaced) {
         console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${id} reemplazado por otra sesión. No se reconecta.`));
-        stopSubBot(id);
-        global.panelSocketStatus?.(clientes.panelSocketId, 'replaced');
+        await cleanupFailedSubBot(id, sessionFolder, panelOptions, 'La sesión fue reemplazada por otro dispositivo. Intenta vincularla de nuevo.');
         return;
       }
 
       const attempt = (reconnects[id] = (reconnects[id] || 0) + 1);
       if (attempt > 8) {
         console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${id} sin conexión tras ${attempt - 1} intentos. Usa #reload para reintentar.`));
-        stopSubBot(id);
-        global.panelSocketStatus?.(clientes.panelSocketId, 'offline');
+        await cleanupFailedSubBot(id, sessionFolder, panelOptions, 'No se pudo conectar después de 8 intentos. La sesión temporal fue eliminada; vuelve a intentarlo.');
         return;
       }
       const delay = Math.min(30000, 2000 * 2 ** (attempt - 1));
@@ -280,7 +289,7 @@ export async function startSubBot(
         await panelOptions.onPairing({ method: 'code', code });
       } catch (error) {
         clientes.panelPairingRequested = false;
-        await panelOptions.onPairing({ error: error?.message || String(error) });
+        await cleanupFailedSubBot(id, sessionFolder, panelOptions, error?.message || String(error));
       }
     }
 
