@@ -15,19 +15,42 @@ export default {
       const banner = botSettings.banner || '';
       const owner = botSettings.owner || '';
       const links = botSettings.link || '';
-      const link = global.publicUrl || 'https://senkosan.skyultraplus.online';
+      const link = global.publicUrl || `https://senkosan.skyultraplus.online`
 
       const oficialId = global?.sock
         ? global.sock.user.id.split(':')[0] + '@s.whatsapp.net'
         : '';
       const isOficialBot = botId === oficialId;
       const botType = isOficialBot
-        ? 'Owner'
+        ? '𝐎𝐰𝐧𝐞𝐫'
         : isPremiumSocket(sock)
-          ? 'Sub Bot Premium'
-          : 'Sub Bot Gratis';
+          ? '𝐒𝐨𝐜𝐤𝐞𝐭 𝐏𝐫𝐞𝐦𝐢𝐮𝐦'
+          : '𝐒𝐨𝐜𝐤𝐞𝐭 𝐆𝐫𝐚𝐭𝐢𝐬';
 
       const own = await db.getUser(owner);
+
+      let menu = `‎   ── ˙ ¡𝐇ola!, soy ${botname2} (*${botType}*) .
+✎ ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ʟᴏs ᴄᴏᴍᴀɴᴅᴏs
+︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵ ᅟິᅟᅟ︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵
+
+- 𐫦ϟ │ 𝐄nlace ❚❙    ❀  
+⸺　${links}
+- 𐫦ϟ │ 𝐃eveloper  ❚❙    ✿  
+⸺　${
+        owner
+          ? !isNaN(owner.replace(/@s\.whatsapp\.net$/, ''))
+            ? `${own.name}`
+            : owner
+          : 'Oculto por privacidad'
+      }
+
+ᅟᅟ︶͜︶͜︶ᅟᅟ֪ᅟ֪ᅟᅟ︶͜︶͜︶
+
+> ૮(˶ᵔᕕᔔ˶)ა Conéctate como *SubBot* en nuestra web oficial:
+> ✐ ${link}
+
+${String.fromCharCode(8206).repeat(4000)}`;
+
       const categoryArg = args[0]?.toLowerCase();
       const categories = {};
 
@@ -37,20 +60,44 @@ export default {
         categories[category].push(command);
       }
 
+      const categoryEmojisList = [
+        "˚୨•(=^●ω●^=)•", "☆(ゝω·)>", "ღゝ◡╹ )ノ", "ଘ៸៸᳐⦁⩊⦁៸៸᳐ଓ", "(•ૢ⚈͒⌄⚈͒•ૢ)", "ฅ^·ﻌ·^ฅ", "≽^• ˕ • ྀི≼", "(𓂂꜆◕⩊◕꜀𓂂)", "ʚ(꒪ˊ꒳ˋ꒪)ɞ", "ෆ(՞ ⌯'ᵕ'⌯ ՞)ෆ ̖́-", "(ᯫ᳐˶ꔷ֊ꔷᯫ᳐)ฅ", "(✿◡‿◡)", "ᜊ(꒪ˊ꒳ˋ꒪)ᜊ"
+      ];
+
+      const categoryNameList = [
+        '𝐀𝗇𝗂𝗆𝖾', '𝐃ownload', '𝐄conomia', '𝐆acha', '𝐆rupo', '𝐈a', '𝐈nfo', '𝐍sfw', '𝐏rofile', '𝐒earch', '𝐒ocket', '𝐒ticker', '𝐔tils'
+      ];
+
+      const categoryNameMap = {
+        'anime': '𝐀𝗇𝗂𝗆𝖾',
+        'download': '𝐃ownload',
+        'economia': '𝐄conomia',
+        'gacha': '𝐆acha',
+        'grupo': '𝐆rupo',
+        'ia': '𝐈a',
+        'info': '𝐈nfo',
+        'nsfw': '𝐍sfw',
+        'profile': '𝐏rofile',
+        'search': '𝐒earch',
+        'sockets': '𝐒ocket',
+        'stickers': '𝐒ticker',
+        'utils': '𝐔tils'
+      };
+
       const categoryDescriptions = {
-        anime: 'Comandos de reacciones de anime.',
-        download: 'Comandos de descargas para descargar archivos de varias fuentes.',
-        economia: 'Comandos de economía para ganar dinero y divertirte con tus amigos.',
-        gacha: 'Comandos de Gacha para reclamar e intercambiar personajes.',
-        grupo: 'Comandos para administradores de grupos.',
-        ia: 'Comandos de Inteligencia Artificial.',
-        info: 'Comandos de información general del bot.',
-        nsfw: 'Comandos NSFW (contenido para adultos).',
-        profile: 'Comandos de perfil para ver y configurar tu perfil.',
-        search: 'Comandos de búsqueda en diferentes plataformas.',
-        sockets: 'Comandos para registrar y administrar tu propio bot.',
-        stickers: 'Comandos de stickers para crear y gestionar stickers.',
-        utils: 'Comandos de utilidades para el día a día del bot.'
+        'anime': 'Comandos de reacciones de anime.',
+        'download': 'Comandos de Descargas para descargar archivos de varias fuentes.',
+        'economia': 'Comandos de Economía para ganar dinero y divertirte con tus amigos.',
+        'gacha': 'Comandos de Gacha para reclamar y intercambiar personajes.',
+        'grupo': 'Comandos para administradores de grupos.',
+        'ia': 'Comandos de Inteligencia Artificial.',
+        'info': 'Comandos de información general del bot.',
+        'nsfw': 'Comandos NSFW (contenido para adultos).',
+        'profile': 'Comandos de Perfil para ver y configurar tu perfil.',
+        'search': 'Comandos de búsqueda en diferentes plataformas.',
+        'sockets': 'Comandos para registrar tu propio bot.',
+        'stickers': 'Comandos de *Stickers* para crear y gestionar stickers.',
+        'utils': 'Comandos de Utilidades para el día a día del bot.'
       };
 
       const availableCategories = Object.keys(categories).map(c => c.toLowerCase());
@@ -61,68 +108,33 @@ export default {
         );
       }
 
-      const uptime = (seconds) => {
-        const days = Math.floor(seconds / 86400);
-        const hours = Math.floor((seconds % 86400) / 3600);
-        const minutes = Math.floor((seconds % 3600) / 60);
-        return [
-          days ? `${days} día${days === 1 ? '' : 's'}` : '',
-          hours ? `${hours} hora${hours === 1 ? '' : 's'}` : '',
-          minutes ? `${minutes} minuto${minutes === 1 ? '' : 's'}` : ''
-        ].filter(Boolean).join(' ') || 'menos de un minuto';
-      };
-
-      const website = links || link;
-      let menu = `> Hola ${botname2 || botname || 'Pack Stickers'}, soy Alya₍ᐢ..ᐢ₎
-¡Buenos días! Aquí tienes el menú de mis comandos.
-
-࿆ㅤ໋︵ּㅤׄ⏜ּㅤ֯✿ִㅤ⃞ׄ𑁍⃞ㅤִ❀֯ㅤּ⏜ׄㅤּ︵  ࿆
-: ̗̀〄 ʙᴏᴛ › ${botname2 || botname || 'Alya'}
-: ̗̀☁︎ ᴡᴇʙ › ${website}
-: ̗̀ꕥ ᴛɪᴘᴏ › ${botType}
-: ̗̀☄︎ ᴀᴄᴛɪᴠᴏ › ${uptime(process.uptime())}
-: ̗̀❀ ᴄᴍᴅs › ${commands.length}
-
-𐚁 ֹ ִ LISTA DE COMANDOS ! ୧ ֹ ִ
-
-> ૮(˶ᵔᕕᔔ˶)ა Usa ${prefix}menu cats para ver una categoría específica
-
-> ૮(˶ᵔᕕᔔ˶)ა Conéctate como subbot en nuestra web oficial:
-✐ ${link}
-
-${String.fromCharCode(8206).repeat(4000)}`;
+      let emojiIndex = 0;
 
       for (const [category, cmds] of Object.entries(categories)) {
         if (categoryArg && category.toLowerCase() !== categoryArg) continue;
 
-        const catName = category.toUpperCase();
-        const description = categoryDescriptions[category.toLowerCase()]
-          || `Comandos de ${catName.toLowerCase()}.`;
+        const catName = categoryNameMap[category.toLowerCase()] 
+          || category.charAt(0).toUpperCase() + category.slice(1);
+        const catEmoji = categoryEmojisList[emojiIndex % categoryEmojisList.length];
+        emojiIndex++;
+        const description = categoryDescriptions[category.toLowerCase()] 
+          || `Comandos de ${catName}.`;
 
-        menu += `
-╰╼ׅࣶ፝֟╾╌ֵ╾͜─ํ͜┈ְ ࣭࣪⢏࣭ࣧ⢢࣭ׄ᎐፝֟͟͝᎐࣭ׄ⡔࣭ࣧ⡹࣭ׄ ְ┈ํ͜─͜╼ꨪᰰ╾࣮╌╼ࣶׅ፝֟╾╯
-✐ CATEGORÍA ${catName}
-
-`;
+        menu += `\n- ꪆ  ❬ ${catEmoji} ❭  *\`${catName}\`*  ᰨᰍ    *;*\n`;
+        menu += `> ✐ ${description}\n\n`;
 
         cmds.forEach((cmd) => {
           const aliases = (cmd.alias || [])
             .map((a) => {
-              const aliasClean = a.split(/[\\/#!+.\\-]+/).pop().toLowerCase();
+              const aliasClean = a.split(/[\/#!+.\-]+/).pop().toLowerCase();
               return `${prefix}${aliasClean}`;
             })
-            .join(' • ');
-
-          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}
-
-> 〄 ${cmd.desc}
-
-`;
+            .join(' › ');
+          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\n`;
+          menu += `> 〄 _${cmd.desc}_\n`;
         });
 
-        menu += `╰╼ׅࣶ፝֟╾╌ֵ╾͜─ํ͜┈ְ ࣭࣪⢏࣭ࣧ⢢࣭ׄ᎐፝֟͟͝᎐࣭ׄ⡔࣭ࣧ⡹࣭ׄ ְ┈ํ͜─͜╼ꨪᰰ╾࣮╌╼ࣶׅ፝֟╾╯
-
-`;
+        menu += `\n╰╼ׅࣶ፝֟╾╌ֵ╾͜─ํ͜┈ְ ࣭࣪⢏࣭ࣧ⢢࣭ׄ᎐፝֟͟͝᎐࣭ׄ⡔࣭ࣧ⡹࣭ׄ ְ┈ํ͜─͜╼ꨪᰰ╾࣮╌╼ࣶׅ፝֟╾╯\n`;
       }
 
       const isVideo =
