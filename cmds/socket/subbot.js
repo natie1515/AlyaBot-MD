@@ -284,9 +284,7 @@ export async function startSubBot(
     if (qr && panelOptions?.onPairing && isCode && phone && !state.creds.registered && !clientes.panelPairingRequested) {
       clientes.panelPairingRequested = true;
       try {
-        // Match the owner login flow in index.js: let Baileys finish its initial
-        // handshake before requesting the phone-number pairing code.
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        // Match the #code command: request the pairing code immediately on Baileys' QR event.
         if (clientes.ended || state.creds.registered) return;
         const pairingPhone = String(phone).replace(/\D/g, '');
         if (!pairingPhone || pairingPhone.length < 8 || pairingPhone.length > 15) {
