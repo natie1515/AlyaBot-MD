@@ -211,6 +211,13 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
   try {
     const { instance = 'free', phone, method = 'qr', ownerPhone, name, currency, prefix } = req.body || {};
     const user = data.users[req.user.email];
+    const lastSubAttempt = Number(user?.panelSubLastAttemptAt || 0);
+    const cooldownLeft = 120000 - (Date.now() - lastSubAttempt);
+    if (cooldownLeft > 0) {
+      const minutes = Math.floor(cooldownLeft / 60000);
+      const seconds = Math.ceil((cooldownLeft % 60000) / 1000);
+      return res.status(429).json({ error: `Debes esperar ${minutes ? minutes + ' minuto(s) y ' : ''}${seconds} segundo(s) antes de volver a vincular un Sub-Bot.`, retryAfterMs: cooldownLeft });
+    }
     const isPremium = premiumActive(user);
     if (!['free', 'premium'].includes(instance)) return res.status(400).json({ error: 'Instancia inválida.' });
     if (instance === 'premium' && !isPremium) return res.status(403).json({ error: 'Necesitas un plan Premium activo.' });
@@ -226,6 +233,9 @@ app.post('/api/sockets/start', requireAuth, async (req, res) => {
     if (instance === 'free' && freeCount >= 3) return res.status(403).json({ error: 'Has alcanzado el límite de 3 sockets gratuitos.' });
     if (instance === 'premium' && premiumCount >= premiumSlots) return res.status(403).json({ error: 'No tienes cupos Premium disponibles. Canjea otro token Premium para añadir un bot.' });
     if (owned.some(s => s.phone === phoneNumber)) return res.status(409).json({ error: 'Ese número ya está registrado en tu cuenta.' });
+    // Same 2-minute retry interval used by the #code / #qr command.
+    data.users[req.user.email].panelSubLastAttemptAt = Date.now();
+    save();
     socketId = crypto.randomUUID();
     const record = { id: socketId, email: req.user.email, phone: phoneNumber, ownerJid: ownerJid ? ownerJid + '@s.whatsapp.net' : null, instance, method, status: 'starting', createdAt: new Date().toISOString(), config: { name: String(name || '').slice(0, 40), currency: String(currency || '¥enes').slice(0, 16), prefix: String(prefix || '#').slice(0, 8) } };
     data.socketRecords ||= {};
