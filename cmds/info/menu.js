@@ -29,27 +29,30 @@ export default {
 
       const own = await db.getUser(owner);
 
-      let menu = `‎   ── ˙ ¡𝐇ola!, soy ${botname2} (*${botType}*) .
-✎ ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ʟᴏs ᴄᴏᴍᴀɴᴅᴏs
-︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵ ᅟິᅟᅟ︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵
+      let menu = \`> Hola \${botname || botname2}, soy \${botname2}₍ᐢ..ᐢ₎
+¡Aquí tienes el menú de mis comandos!
 
-- 𐫦ϟ │ 𝐄nlace ❚❙    ❀
-⸺　${links}
-- 𐫦ϟ │ 𝐃eveloper  ❚❙    ✿
-⸺　${
+࿆ㅤ໋︵ּㅤׄ⏜ּㅤ֯✿ִㅤ⃞ׄ𑁍⃞ㅤִ❀֯ㅤּ⏜ׄㅤּ︵  ࿆
+: ̗̀〄 ʙᴏᴛ › \${botname2}
+: ̗̀☁︎ ᴡᴇʙ › \${link}
+: ̗̀ꕥ ᴛɪᴘᴏ › \${botType}
+: ̗̀❀ ᴇɴʟᴀᴄᴇ › \${links || 'No configurado'}
+: ̗̀☄︎ ᴅᴇᴠᴇʟᴏᴘᴇʀ › \${
         owner
-          ? !isNaN(owner.replace(/@s\\.whatsapp\\.net$/, ''))
-            ? `${own.name}`
+          ? !isNaN(owner.replace(/@s\.whatsapp\.net$/, ''))
+            ? \`\${own.name}\`
             : owner
           : 'Oculto por privacidad'
       }
 
-ᅟᅟ︶͜︶͜︶ᅟᅟ֪ᅟ֪ᅟᅟ︶͜︶͜︶
+𐚁 ֹ ִ LISTA DE COMANDOS ! ୧ ֹ ִ
 
-> ૮(˶ᵔᕕᔔ˶)ა Conéctate como *SubBot* en nuestra web oficial:
-> ✐ ${link}
+> ૮(˶ᵔᕕᔔ˶)ა Usa \${prefix}menu <categoría> para ver una categoría específica.
 
-${String.fromCharCode(8206).repeat(4000)}`;
+> ૮(˶ᵔᕕᔔ˶)ა Conéctate como SubBot en nuestra web oficial:
+✐ \${link}
+
+\${String.fromCharCode(8206).repeat(4000)}\`;
 
       const categoryArg = args[0]?.toLowerCase();
       const categories = {};
