@@ -29,25 +29,28 @@ export default {
 
       const own = await db.getUser(owner);
 
-      let menu = `‎   ── ˙ ¡𝐇ola!, soy ${botname2} (*${botType}*) .
-✎ ᴀǫᴜɪ ᴛɪᴇɴᴇs ʟᴀ ʟɪsᴛᴀ ᴅᴇ ʟᴏs ᴄᴏᴍᴀɴᴅᴏs
-︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵ ᅟິᅟᅟ︵𝆣᷼ ͡︵᷼𝆣 ᷼͡︵᷼𝆣 ᷼͡︵
+      let menu = `> Hola ${botname2}, soy ${botname2}₍ᐢ..ᐢ₎
+¡Aquí tienes el menú de mis comandos!
 
-- 𐫦ϟ │ 𝐄nlace ❚❙    ❀  
-⸺　${links}
-- 𐫦ϟ │ 𝐃eveloper  ❚❙    ✿  
-⸺　${
+࿆ㅤ໋︵ּㅤׄ⏜ּㅤ֯✿ִㅤ⃞ׄ𑁍⃞ㅤִ❀֯ㅤּ⏜ׄㅤּ︵  ࿆
+: ̗̀〄 ʙᴏᴛ › ${botname2}
+: ̗̀☁︎ ᴡᴇʙ › ${link}
+: ̗̀ꕥ ᴛɪᴘᴏ › ${botType}
+: ̗̀❀ ᴇɴʟᴀᴄᴇ › ${links || 'No configurado'}
+: ̗̀☄︎ ᴅᴇᴠᴇʟᴏᴘᴇʀ › ${
         owner
-          ? !isNaN(owner.replace(/@s\.whatsapp\.net$/, ''))
+          ? !isNaN(owner.replace(/@s\\.whatsapp\\.net$/, ''))
             ? `${own.name}`
             : owner
           : 'Oculto por privacidad'
       }
 
-ᅟᅟ︶͜︶͜︶ᅟᅟ֪ᅟ֪ᅟᅟ︶͜︶͜︶
+𐚁 ֹ ִ LISTA DE COMANDOS ! ୧ ֹ ִ
 
-> ૮(˶ᵔᕕᔔ˶)ა Conéctate como *SubBot* en nuestra web oficial:
-> ✐ ${link}
+> ૮(˶ᵔᕕᔔ˶)ა Usa ${prefix}menu <categoría> para ver una categoría específica.
+
+> ૮(˶ᵔᕕᔔ˶)ა Conéctate como SubBot en nuestra web oficial:
+✐ ${link}
 
 ${String.fromCharCode(8206).repeat(4000)}`;
 
@@ -59,30 +62,6 @@ ${String.fromCharCode(8206).repeat(4000)}`;
         if (!categories[category]) categories[category] = [];
         categories[category].push(command);
       }
-
-      const categoryEmojisList = [
-        "˚୨•(=^●ω●^=)•", "☆(ゝω·)>", "ღゝ◡╹ )ノ", "ଘ៸៸᳐⦁⩊⦁៸៸᳐ଓ", "(•ૢ⚈͒⌄⚈͒•ૢ)", "ฅ^·ﻌ·^ฅ", "≽^• ˕ • ྀི≼", "(𓂂꜆◕⩊◕꜀𓂂)", "ʚ(꒪ˊ꒳ˋ꒪)ɞ", "ෆ(՞ ⌯'ᵕ'⌯ ՞)ෆ ̖́-", "(ᯫ᳐˶ꔷ֊ꔷᯫ᳐)ฅ", "(✿◡‿◡)", "ᜊ(꒪ˊ꒳ˋ꒪)ᜊ"
-      ];
-
-      const categoryNameList = [
-        '𝐀𝗇𝗂𝗆𝖾', '𝐃ownload', '𝐄conomia', '𝐆acha', '𝐆rupo', '𝐈a', '𝐈nfo', '𝐍sfw', '𝐏rofile', '𝐒earch', '𝐒ocket', '𝐒ticker', '𝐔tils'
-      ];
-
-      const categoryNameMap = {
-        'anime': '𝐀𝗇𝗂𝗆𝖾',
-        'download': '𝐃ownload',
-        'economia': '𝐄conomia',
-        'gacha': '𝐆acha',
-        'grupo': '𝐆rupo',
-        'ia': '𝐈a',
-        'info': '𝐈nfo',
-        'nsfw': '𝐍sfw',
-        'profile': '𝐏rofile',
-        'search': '𝐒earch',
-        'sockets': '𝐒ocket',
-        'stickers': '𝐒ticker',
-        'utils': '𝐔tils'
-      };
 
       const categoryDescriptions = {
         'anime': 'Comandos de reacciones de anime.',
@@ -108,33 +87,30 @@ ${String.fromCharCode(8206).repeat(4000)}`;
         );
       }
 
-      let emojiIndex = 0;
+      const topBorder = '╭╼ׅࣶ፝֟╾╌ֵ╾͜─ํ͜┈ְ ࣭࣪⢏࣭ࣧ⢢࣭ׄ᎐፝֟͟͝᎐࣭ׄ⡔࣭ࣧ⡹࣭࣭ׄ࣪ ְ┈ํ͜─͜╼ꨪᰰ╾࣮╌╼ࣶׅ፝֟╾╮';
+      const bottomBorder = '╰╼ׅࣶ፝֟╾╌ֵ╾͜─ํ͜┈ְ ࣭࣪⢏࣭ࣧ⢢࣭ׄ᎐፝֟͟͝᎐࣭ׄ⡔࣭ࣧ⡹࣭ׄ ְ┈ํ͜─͜╼ꨪᰰ╾࣮╌╼ࣶׅ፝֟╾╯';
 
       for (const [category, cmds] of Object.entries(categories)) {
         if (categoryArg && category.toLowerCase() !== categoryArg) continue;
 
-        const catName = categoryNameMap[category.toLowerCase()] 
-          || category.charAt(0).toUpperCase() + category.slice(1);
-        const catEmoji = categoryEmojisList[emojiIndex % categoryEmojisList.length];
-        emojiIndex++;
-        const description = categoryDescriptions[category.toLowerCase()] 
-          || `Comandos de ${catName}.`;
+        const catName = category.toUpperCase();
+        const description = categoryDescriptions[category.toLowerCase()]
+          || `Comandos de ${catName.toLowerCase()}.`;
 
-        menu += `\n- ꪆ  ❬ ${catEmoji} ❭  *\`${catName}\`*  ᰨᰍ    *;*\n`;
-        menu += `> ✐ ${description}\n\n`;
+        menu += `\\n\\n${topBorder}\\n✐ CATEGORÍA ${catName}\\n\\n> 〄 ${description}\\n\\n`;
 
         cmds.forEach((cmd) => {
           const aliases = (cmd.alias || [])
             .map((a) => {
-              const aliasClean = a.split(/[\/#!+.\-]+/).pop().toLowerCase();
+              const aliasClean = a.split(/[\\/#!+.\\-]+/).pop().toLowerCase();
               return `${prefix}${aliasClean}`;
             })
-            .join(' › ');
-          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\n`;
-          menu += `> 〄 _${cmd.desc}_\n`;
+            .join(' • ');
+          menu += `₍ᐢ..ᐢ₎ ᜒ ${aliases} ${cmd.uso ? `+ ${cmd.uso}` : ''}\\n\\n`;
+          menu += `> 〄 _${cmd.desc}_\\n\\n`;
         });
 
-        menu += `\n╰╼ׅࣶ፝֟╾╌ֵ╾͜─ํ͜┈ְ ࣭࣪⢏࣭ࣧ⢢࣭ׄ᎐፝֟͟͝᎐࣭ׄ⡔࣭ࣧ⡹࣭ׄ ְ┈ํ͜─͜╼ꨪᰰ╾࣮╌╼ࣶׅ፝֟╾╯\n`;
+        menu += `${bottomBorder}\\n`;
       }
 
       const isVideo =
