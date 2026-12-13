@@ -57,7 +57,7 @@ export default {
 
       if (categoryArg && !availableCategories.includes(categoryArg)) {
         return msg.reply(
-          `《✤》 La categoría *${categoryArg}* no fue encontrada.\\n\\n> Categorías disponibles:\\n${availableCategories.map(c => `› ${prefix}${c}`).join('\\n')}`
+          `《✤》 La categoría *${categoryArg}* no fue encontrada.\n\n> Categorías disponibles:\n${availableCategories.map(c => `› ${prefix}${c}`).join('\n')}`
         );
       }
 
