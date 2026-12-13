@@ -8,7 +8,7 @@ global.owner = ['559296077349']
 
 global.api = {
   url: 'https://api.stellarwa.xyz',
-  key: 'NekoWare@Stellar' 
+  key: 'sk_wDGEwgfqYqTELkM4tb42e1qO' 
 }
 
 // Dominio público del host (el panel escucha en el puerto 25747 y sirve /uploads).
