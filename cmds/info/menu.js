@@ -41,7 +41,7 @@ export default {
 • ⊙ϟ | Developer ▮▮ ✿
 — ${
         owner
-          ? !isNaN(owner.replace(/@s\\.whatsapp\\.net$/, ''))
+          ? !isNaN(owner.replace(/@s\.whatsapp\.net$/, ''))
             ? `${own.name}`
             : owner
           : 'Oculto por privacidad'
