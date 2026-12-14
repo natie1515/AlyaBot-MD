@@ -69,7 +69,10 @@ ${String.fromCharCode(8206).repeat(4000)}`;
       const categories = {};
 
       for (const command of commands) {
-        const category = command.category || 'otros';
+        const rawCategory = command.category || 'otros';
+        // Los comandos de economía están registrados como "rpg" en sus módulos;
+        // en el menú público deben aparecer bajo la categoría ECONOMÍA.
+        const category = rawCategory.toLowerCase() === 'rpg' ? 'economia' : rawCategory;
         if (!categories[category]) categories[category] = [];
         categories[category].push(command);
       }
