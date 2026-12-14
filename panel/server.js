@@ -790,8 +790,10 @@ app.post('/api/gifts/redeem', requireAuth, throttleTokens, (req, res) => {
   const email = req.user.email, user = data.users[email];
   const code = String(req.body?.code || '').trim().toUpperCase();
   if (!user || !code) return res.status(400).json({ error: 'Escribe un código.' });
+  const onlyDiscount = req.body?.only === 'discount'; // la Tienda solo aplica descuentos
   const gift = data.gifts?.[code];
   if (!gift) {
+    if (onlyDiscount && data.tokens[code]) return res.status(400).json({ error: 'Eso es un token Premium, no un código de descuento. Úsalo en el paso 4 al vincular tu bot o con #codeprem.' });
     // Atajo: si es un token Premium normal, se canjea directamente.
     if (data.tokens[code]) {
       const result = redeemToken(email, code);
@@ -799,6 +801,7 @@ app.post('/api/gifts/redeem', requireAuth, throttleTokens, (req, res) => {
     }
     return res.status(400).json({ error: 'Código inválido.' });
   }
+  if (onlyDiscount && gift.type !== 'discount') return res.status(400).json({ error: 'Ese código no es de descuento. Canjéalo en Perfil → ¿Tienes un código de regalo?' });
   if ((gift.usedBy || []).includes(email)) return res.status(400).json({ error: 'Ya canjeaste este código.' });
   if ((gift.usedBy || []).length >= gift.maxUses) return res.status(400).json({ error: 'Este código ya alcanzó su límite de usos.' });
   gift.usedBy = [...(gift.usedBy || []), email];
