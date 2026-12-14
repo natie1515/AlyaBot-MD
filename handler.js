@@ -167,7 +167,7 @@ if (settings.self) {
 }
 
 if (msg.chat && !msg.chat.endsWith('g.us')) {
-  const allowedInPrivateForUsers = ['report', 'reporte', 'sug', 'suggest', 'invite', 'invitar', 'premium', 'redeempremium', 'setusername', 'setpfp', 'setimage', 'setstatus', 'reload', 'setname', 'setbotname', 'setmenubanner', 'setbanner', 'setbotcurrency', 'code', 'qr', 'setbotowner', 'setlink', 'setbotlink', 'setbotprefix']
+  const allowedInPrivateForUsers = ['report', 'reporte', 'sug', 'suggest', 'invite', 'invitar', 'premium', 'redeempremium', 'setusername', 'setpfp', 'setimage', 'setstatus', 'reload', 'setname', 'setbotname', 'setmenubanner', 'setbanner', 'setbotcurrency', 'code', 'qr', 'codeprem', 'codepremium', 'setbotowner', 'setlink', 'setbotlink', 'setbotprefix']
   const owners = settings.owner
   if (
     sender !== owners &&
