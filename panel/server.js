@@ -89,6 +89,8 @@ Object.assign(data.settings, {
   prices: { month: '2.55', twoMonths: '4.80', year: '27.38', ...(data.settings.prices || {}) },
   publicBaseUrl: data.settings.publicBaseUrl || ''
 });
+// El bot lee las cuentas, planes y sockets del panel a través de esta copia en memoria (database.json → panelData).
+global.panelDataSnapshot = () => data;
 global.panelSocketStatus = (socketId, status) => {
   if (!socketId) return;
   const record = data.socketRecords?.[socketId];
@@ -573,15 +575,12 @@ app.put('/api/admin/paypal', requireAuth, requireAdmin, (req, res) => {
 });
 app.post('/api/admin/tokens', requireAuth, requireAdmin, (req, res) => {
   const count = Math.min(50, Math.max(1, Number(req.body?.count) || 1));
-  const durationMonths = Math.min(24, Math.max(1, Number(req.body?.durationMonths) || 1));
-  const durationDays = durationMonths * 30;
+  const unit = UNIT_MS[String(req.body?.unit || 'month')] ? String(req.body?.unit || 'month') : 'month';
+  const amount = Math.max(1, Number(req.body?.amount ?? req.body?.durationMonths) || 1);
+  const durationMs = Math.min(MAX_TOKEN_MS, Math.round(amount * UNIT_MS[unit]));
   const generated = [];
-  for (let i = 0; i < count; i++) {
-    const code = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
-    data.tokens[code] = { code, durationDays, createdAt: new Date().toISOString(), createdBy: req.user.email, usedBy: null };
-    generated.push(code);
-  }
-  save(); res.json({ tokens: generated });
+  for (let i = 0; i < count; i++) generated.push(makeToken(durationMs, req.user.email));
+  save(); res.json({ tokens: generated, label: durationLabel(durationMs) });
 });
 const tokenAttempts = new Map();
 // Límite propio para verificar/canjear códigos (por cuenta e IP), separado del de inicio de sesión.
@@ -600,6 +599,72 @@ function pushNotification(user, { title, body, token = null }) {
   user.notifications.unshift({ id: uid(), title: clip(title, 120), body: clip(body, 1000), token, createdAt: new Date().toISOString() });
   user.notifications = user.notifications.slice(0, 50);
 }
+// ===== Duración de tokens (horas, días, semanas, meses, años) =====
+const UNIT_MS = { hour: 3600000, day: 86400000, week: 7 * 86400000, month: 30 * 86400000, year: 365 * 86400000 };
+const MAX_TOKEN_MS = 5 * 365 * 86400000;
+const tokenMs = t => (Number(t?.durationMs) > 0 ? Number(t.durationMs) : Number(t?.durationDays || 30) * 86400000);
+const durationLabel = ms => {
+  const h = ms / 3600000, d = ms / 86400000;
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  if (h < 24) return plural(Math.max(1, Math.round(h)), 'hora', 'horas');
+  if (ms % UNIT_MS.year === 0) return plural(ms / UNIT_MS.year, 'año', 'años');
+  if (ms % UNIT_MS.month === 0) return plural(ms / UNIT_MS.month, 'mes', 'meses');
+  if (d < 60) return plural(Math.round(d), 'día', 'días');
+  if (d < 730) return plural(Math.round(d / 30), 'mes', 'meses');
+  return (d / 365).toFixed(1).replace(/\.0$/, '') + ' años';
+};
+const makeToken = (ms, createdBy) => {
+  const code = 'NEKO-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+  data.tokens[code] = { code, durationMs: ms, durationDays: Math.max(1, Math.round(ms / 86400000)), createdAt: new Date().toISOString(), createdBy, usedBy: null };
+  return code;
+};
+// Reservas de token mientras alguien vincula con #codeprem: el token se gasta solo cuando el bot conecta.
+const tokenReservations = new Map();
+const RESERVE_MS = 15 * 60000;
+// API compartida con los comandos de WhatsApp (#tokenpremium, #premium, #codeprem): usa siempre los datos frescos del panel.
+global.panelTokens = {
+  maxMs: MAX_TOKEN_MS,
+  label: durationLabel,
+  create({ ms, count = 1, createdBy = 'owner' }) {
+    data = readDB();
+    ms = Math.min(MAX_TOKEN_MS, Math.max(UNIT_MS.hour, Math.round(Number(ms) || 0)));
+    const codes = [];
+    for (let i = 0; i < Math.min(50, Math.max(1, count)); i++) codes.push(makeToken(ms, createdBy));
+    save();
+    return { codes, ms, label: durationLabel(ms) };
+  },
+  reserve(rawCode, phone) {
+    data = readDB();
+    const code = String(rawCode || '').trim().toUpperCase();
+    const token = data.tokens?.[code];
+    if (!token) return { ok: false, error: 'Token inválido.' };
+    if (token.usedBy) return { ok: false, error: 'Ese token ya fue utilizado.' };
+    const held = tokenReservations.get(code);
+    if (held && held.until > Date.now() && held.phone !== phone) return { ok: false, error: 'Ese token se está usando para vincular otro número. Inténtalo en unos minutos.' };
+    tokenReservations.set(code, { phone, until: Date.now() + RESERVE_MS });
+    const ms = tokenMs(token);
+    return { ok: true, ms, label: durationLabel(ms) };
+  },
+  release(rawCode, phone) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (tokenReservations.get(code)?.phone === phone) tokenReservations.delete(code);
+  },
+  // Gasta el token (una sola vez). Si lo reservó otro número, no se puede gastar.
+  consume(rawCode, who, phone = who) {
+    data = readDB();
+    const code = String(rawCode || '').trim().toUpperCase();
+    const token = data.tokens?.[code];
+    if (!token) return { ok: false, error: 'Token inválido.' };
+    if (token.usedBy) return { ok: false, error: 'Ese token ya fue utilizado.' };
+    const held = tokenReservations.get(code);
+    if (held && held.until > Date.now() && held.phone !== phone) return { ok: false, error: 'Ese token está reservado para otro número.' };
+    token.usedBy = 'wa:' + who; token.usedAt = new Date().toISOString();
+    tokenReservations.delete(code);
+    save();
+    const ms = tokenMs(token);
+    return { ok: true, ms, label: durationLabel(ms) };
+  },
+};
 // Canjea un token Premium: suma duración y un cupo de bot Premium a la cuenta.
 function redeemToken(email, rawCode) {
   const code = String(rawCode || '').trim().toUpperCase();
@@ -609,7 +674,7 @@ function redeemToken(email, rawCode) {
   token.usedBy = email; token.usedAt = new Date().toISOString();
   const previous = Date.parse(user.premiumUntil || '') || 0;
   user.plan = 'premium';
-  user.premiumUntil = new Date(Math.max(Date.now(), previous) + Number(token.durationDays || 30) * 86400000).toISOString();
+  user.premiumUntil = new Date(Math.max(Date.now(), previous) + tokenMs(token)).toISOString();
   user.premiumBotSlots = Math.max(0, Number(user.premiumBotSlots || 0)) + Math.max(1, Number(token.botSlots || 1));
   const premiumBots = slotRecords(email).filter(s => s.instance === 'premium').length;
   save();
@@ -628,7 +693,7 @@ app.get('/api/tokens/check', requireAuth, throttleTokens, (req, res) => {
   const token = code.length >= 8 ? data.tokens[code] : null;
   if (!token) return res.json({ valid: false, reason: 'Ese token no existe.' });
   if (token.usedBy) return res.json({ valid: false, reason: 'Ese token ya fue utilizado.' });
-  res.json({ valid: true, months: Math.max(1, Math.round(Number(token.durationDays || 30) / 30)) });
+  res.json({ valid: true, months: Math.max(1, Math.round(tokenMs(token) / UNIT_MS.month)), label: durationLabel(tokenMs(token)) });
 });
 
 // ---- Avisos (los publica el admin) y campanita ----

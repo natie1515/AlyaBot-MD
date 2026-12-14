@@ -10,7 +10,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import chalk from 'chalk';
 import { smsg, patchGroupMetadata } from '#serialize';
-import { isPremiumSocket, settingsFromConfig } from '#premium';
+import { isPremiumSocket, settingsFromConfig, grantBotPremiumMs, readPanelData } from '#premium';
 
 const filename = fileURLToPath(import.meta.url);
 const dirname = path.dirname(filename);
@@ -90,17 +90,19 @@ export async function startSubBot(
   chatId = '',
   isCommand = false,
   panelOptions = null,
+  grant = null, // { token, who, phone }: vinculación Premium por token (#codeprem)
 ) {
   const id = panelOptions?.socketId || phone || (msg?.sender || '').split('@')[0];
   if (!panelOptions) {
     try {
-      const panelDB = JSON.parse(fs.readFileSync(path.resolve('data/panel-data.json'), 'utf8'));
+      const panelDB = readPanelData();
       const saved = panelDB.socketRecords?.[id];
       if (saved && saved.status !== 'deleted') panelOptions = { socketId: saved.id, ownerEmail: saved.email, ownerJid: saved.ownerJid, tier: saved.instance, config: saved.instance === 'premium' ? (saved.config || {}) : {} };
     } catch {}
   }
   const sessionFolder = `./Sessions/Subs/${id}`;
   const senderId = msg?.sender;
+  if (grant && senderId) commandFlags[senderId] = true;
 
   stopSubBot(id, true);
   const { state, saveCreds } = await useMultiFileAuthState(sessionFolder);
@@ -192,6 +194,14 @@ export async function startSubBot(
       clientes.panelConnectedAt = new Date().toISOString();
       clientes.userId = cleanJid(clientes.user?.id?.split('@')[0]);
       const botDir = clientes.userId + '@s.whatsapp.net';
+      // Vinculación con #codeprem: el token se gasta ahora que el bot conectó de verdad y activa el Premium por su duración.
+      if (grant && !grant.done) {
+        try {
+          const spent = global.panelTokens?.consume(grant.token, grant.who, grant.phone);
+          if (spent?.ok) { grant.done = true; grant.label = spent.label; grant.until = grantBotPremiumMs(botDir, spent.ms).until; }
+          else { grant.failed = spent?.error || 'No se pudo validar el token.'; console.error('[codeprem]', grant.failed); }
+        } catch (error) { grant.failed = error?.message || String(error); console.error('[codeprem]', grant.failed); }
+      }
       if (clientes.panelSocketId) {
         try {
           const socketSettings = await db.getSettings(botDir);
@@ -225,7 +235,12 @@ export async function startSubBot(
 
       if (clientes.commandTriggered && !hasSentMessage && clientes.triggerClient && clientes.triggerChatId) {
 
-       await client.sendMessage(msg.chat, { text: `✎ Has conectado un nuevo socket de tipo *Gratuito*.` }, { quoted: msg })
+       const doneText = grant?.done
+         ? `✦ *¡Socket Premium conectado!*\n\n› Duración: *${grant.label}*\n› Vence: *${new Date(grant.until).toLocaleString('es')}*\n\nYa puedes personalizar tu bot con *#setbotname*, *#setbanner*, *#setbotprefix* y más.`
+         : grant?.failed
+           ? `✎ Tu socket se conectó, pero el token no se pudo aplicar: ${grant.failed}\nQuedó como socket *Gratuito*.`
+           : `✎ Has conectado un nuevo socket de tipo *Gratuito*.`;
+       await client.sendMessage(msg.chat, { text: doneText }, { quoted: msg })
 
         fs.writeFileSync(sentFlagFile, '1'); 
         clientes.commandTriggered = false;
@@ -250,7 +265,7 @@ export async function startSubBot(
         clearTimeout(restartTimers.get(id));
         restartTimers.set(id, setTimeout(() => {
           restartTimers.delete(id);
-          startSubBot(msg, client, caption, isCode, phone, chatId, isCommand, panelOptions)
+          startSubBot(msg, client, caption, isCode, phone, chatId, isCommand, panelOptions, grant)
             .catch((e) => console.error(`[ ✿  ]  SUB-BOT ${id} no pudo reiniciarse:`, e?.message || e));
         }, delay));
       };
